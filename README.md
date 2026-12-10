@@ -30,7 +30,8 @@ Play as a knight defending the forest against escalating waves of enemies and bo
 
 ## Features
 
-- 12-layer parallax forest background with FPS-independent `delta`-time physics
+- 12-layer parallax forest background with ambient drifting fireflies and FPS-independent `delta`-time physics
+- Edge-to-edge **Fullscreen** mode with adaptive viewport sizing (zero black bars on 16:9, 16:10, and ultrawide screens)
 - Procedural Web Audio API SFX synthesizer (no external audio assets required)
 - Combat game feel: hitstop freeze, camera shake, impact sparks, blood bursts, run dust, dash afterimages, red damage vignette
 - Shield stamina, Guard Break, and **Perfect Parry** (stuns melee attackers & reflects projectiles back at enemies)

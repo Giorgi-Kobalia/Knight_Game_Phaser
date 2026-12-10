@@ -13,18 +13,28 @@ export class VfxManager {
   public init() {
     this.createTextures();
 
-    const w = this.scene.cameras.main.width;
-    const h = this.scene.cameras.main.height;
-
     this.vignette = this.scene.add.graphics();
     this.vignette.setDepth(250);
     this.vignette.setScrollFactor(0);
+    this.drawVignette(
+      this.scene.cameras.main.width,
+      this.scene.cameras.main.height
+    );
+    this.vignette.setAlpha(0);
+  }
+
+  public resize(width: number, height: number) {
+    if (!this.vignette) return;
+    this.drawVignette(width, height);
+  }
+
+  private drawVignette(w: number, h: number) {
+    this.vignette.clear();
     this.vignette.fillStyle(0xff0000, 0.45);
     this.vignette.fillRect(0, 0, w, 28);
     this.vignette.fillRect(0, h - 28, w, 28);
     this.vignette.fillRect(0, 28, 36, h - 56);
     this.vignette.fillRect(w - 36, 28, 36, h - 56);
-    this.vignette.setAlpha(0);
   }
 
   private createTextures() {

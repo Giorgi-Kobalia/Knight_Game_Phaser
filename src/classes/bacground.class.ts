@@ -10,7 +10,7 @@ export class Background {
     this.scene = scene;
   }
 
-  init() {
+  public init() {
     this.container = this.scene.add.container(0, 0);
 
     [...bg_manifest].reverse().forEach((element) => {
@@ -29,7 +29,14 @@ export class Background {
     });
   }
 
-  update(speed: number) {
+  public resize(width: number, height: number) {
+    this.layers.forEach((layer) => {
+      layer.width = width;
+      layer.height = height;
+    });
+  }
+
+  public update(speed: number) {
     this.layers.forEach((layer, index) => {
       layer.tilePositionX += speed * (index + 1);
     });

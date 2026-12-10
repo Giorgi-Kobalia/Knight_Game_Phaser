@@ -75,6 +75,8 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
 
   // HUD elements
   private hudContainer!: Phaser.GameObjects.Container;
+  private centerHud!: Phaser.GameObjects.Container;
+  private rightHud!: Phaser.GameObjects.Container;
   private heartIcons: Phaser.GameObjects.Image[] = [];
   private staminaBarFill!: Phaser.GameObjects.Rectangle;
   private staminaLabel!: Phaser.GameObjects.Text;
@@ -93,6 +95,7 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
   private comboBarFill!: Phaser.GameObjects.Rectangle;
 
   private muteBtnText!: Phaser.GameObjects.Text;
+  private hudFsBtnText!: Phaser.GameObjects.Text;
   private pauseBtnText!: Phaser.GameObjects.Text;
 
   // Boss HUD bar
@@ -104,11 +107,31 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
   private leftWarning!: Phaser.GameObjects.Text;
   private rightWarning!: Phaser.GameObjects.Text;
 
-  // Overlays
+  // Ambient fireflies
+  private fireflies: {
+    dot: Phaser.GameObjects.Arc;
+    vx: number;
+    vy: number;
+    phase: number;
+    speed: number;
+  }[] = [];
+
+  // Overlays & responsive anchors
   private menuOverlay!: Phaser.GameObjects.Container;
+  private menuBackdrop!: Phaser.GameObjects.Rectangle;
+  private menuCenter!: Phaser.GameObjects.Container;
+  private menuFsContainer!: Phaser.GameObjects.Container;
+  private menuFsBtnText!: Phaser.GameObjects.Text;
+
   private pauseOverlay!: Phaser.GameObjects.Container;
+  private pauseBackdrop!: Phaser.GameObjects.Rectangle;
+  private pauseCenter!: Phaser.GameObjects.Container;
   private pauseMuteBtn!: Phaser.GameObjects.Text;
-  private gameOverOverlay!: Phaser.GameObjects.Container;
+  private pauseFsBtn!: Phaser.GameObjects.Text;
+
+  private gameOverOverlay?: Phaser.GameObjects.Container;
+  private gameOverBackdrop?: Phaser.GameObjects.Rectangle;
+  private gameOverCenter?: Phaser.GameObjects.Container;
 
   // Keys
   private keyEsc!: Phaser.Input.Keyboard.Key;
@@ -128,6 +151,10 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
     this.projectiles = [];
     this.pickups = [];
     this.heartIcons = [];
+    this.fireflies = [];
+    this.gameOverOverlay = undefined;
+    this.gameOverBackdrop = undefined;
+    this.gameOverCenter = undefined;
 
     this.score = 0;
     this.isNewRecord = false;
@@ -219,23 +246,85 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
       if (this.state !== "playing") return;
       if (pointer.leftButtonDown()) {
         const w = this.cameras.main.width;
-        const inTopRightHud = pointer.x > w - 315 && pointer.y < 80;
+        const inTopRightHud = pointer.x > w - 415 && pointer.y < 80;
         if (!inTopRightHud) {
           this.knight.queueMouseAttack();
         }
       }
     });
 
+    this.createFireflies();
     this.createHud();
     this.createBossBar();
     this.createEdgeWarnings();
     this.createMenuOverlay();
     this.createPauseOverlay();
 
+    const onScaleResize = (gameSize: Phaser.Structs.Size) => {
+      this.handleResize(gameSize.width, gameSize.height);
+    };
+    const onFullscreenSync = () => {
+      this.updateFullscreenLabels();
+    };
+
+    this.scale.on(Phaser.Scale.Events.RESIZE, onScaleResize);
+    this.scale.on(Phaser.Scale.Events.ENTER_FULLSCREEN, onFullscreenSync);
+    this.scale.on(Phaser.Scale.Events.LEAVE_FULLSCREEN, onFullscreenSync);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.scale.off(Phaser.Scale.Events.RESIZE, onScaleResize);
+      this.scale.off(Phaser.Scale.Events.ENTER_FULLSCREEN, onFullscreenSync);
+      this.scale.off(Phaser.Scale.Events.LEAVE_FULLSCREEN, onFullscreenSync);
+    });
+
     if (this.autoStart) {
       this.startGame();
     } else {
       this.hudContainer.setVisible(false);
+    }
+  }
+
+  // ==================== AMBIENT FIREFLIES ====================
+
+  private createFireflies() {
+    const w = this.cameras.main.width;
+    const h = this.cameras.main.height;
+
+    for (let i = 0; i < 24; i++) {
+      const color = i % 3 === 0 ? 0x7dd3fc : 0xfde047;
+      const radius = Phaser.Math.FloatBetween(1.6, 3.2);
+      const dot = this.add.circle(
+        Phaser.Math.Between(0, w),
+        Phaser.Math.Between(70, h - 110),
+        radius,
+        color,
+        0.5
+      );
+      dot.setDepth(6);
+      this.fireflies.push({
+        dot,
+        vx: Phaser.Math.FloatBetween(-0.22, 0.22),
+        vy: Phaser.Math.FloatBetween(-0.14, 0.14),
+        phase: Phaser.Math.FloatBetween(0, Math.PI * 2),
+        speed: Phaser.Math.FloatBetween(0.002, 0.0045),
+      });
+    }
+  }
+
+  private updateFireflies(deltaMs: number, dt: number, worldDeltaX: number) {
+    const w = this.cameras.main.width;
+    const h = this.cameras.main.height;
+
+    for (const f of this.fireflies) {
+      f.phase += deltaMs * f.speed;
+      f.dot.x += f.vx * dt + worldDeltaX * 0.22;
+      f.dot.y += (f.vy + Math.sin(f.phase) * 0.18) * dt;
+      f.dot.setAlpha(0.18 + (Math.sin(f.phase * 1.4) * 0.5 + 0.5) * 0.58);
+
+      if (f.dot.x < -12) f.dot.x = w + 12;
+      else if (f.dot.x > w + 12) f.dot.x = -12;
+
+      if (f.dot.y < 50) f.dot.y = h - 100;
+      else if (f.dot.y > h - 90) f.dot.y = 60;
     }
   }
 
@@ -323,30 +412,32 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
     }).setOrigin(0, 0.5);
     this.aegisBuffBadge.add([aegisIcon, this.aegisBuffText]);
 
-    // Top-center: Score, Best, Wave, Combo
-    this.scoreText = this.makeText(cx, 16, "SCORE : 0", {
-      font: "normal 40px custom",
+    // Top-center container: Score, Best, Wave, Combo
+    this.centerHud = this.add.container(cx, 0);
+
+    this.scoreText = this.makeText(0, 14, "SCORE : 0", {
+      font: "normal 36px custom",
       color: "#ffffff",
       stroke: "#000000",
       strokeThickness: 5,
     }).setOrigin(0.5, 0);
 
-    this.highScoreText = this.makeText(cx, 62, `BEST : ${this.highScore}`, {
-      font: "normal 22px custom",
+    this.highScoreText = this.makeText(0, 56, `BEST : ${this.highScore}`, {
+      font: "normal 20px custom",
       color: "#cbd5e1",
       stroke: "#000000",
       strokeThickness: 4,
     }).setOrigin(0.5, 0);
 
-    this.waveText = this.makeText(cx, 92, "WAVE 1", {
-      font: "normal 24px custom",
+    this.waveText = this.makeText(0, 84, "WAVE 1", {
+      font: "normal 22px custom",
       color: "#fbbf24",
       stroke: "#000000",
       strokeThickness: 4,
     }).setOrigin(0.5, 0);
 
-    this.comboText = this.makeText(cx + 260, 26, "", {
-      font: "normal 34px custom",
+    this.comboText = this.makeText(0, 114, "", {
+      font: "normal 26px custom",
       color: "#fde047",
       stroke: "#000000",
       strokeThickness: 5,
@@ -355,21 +446,32 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
       .setVisible(false);
 
     this.comboBarBg = this.add
-      .rectangle(cx + 260, 72, 130, 8, 0x0b0f19, 0.85)
+      .rectangle(0, 148, 130, 8, 0x0b0f19, 0.85)
       .setOrigin(0.5, 0.5)
       .setVisible(false);
     this.comboBarFill = this.add
-      .rectangle(cx + 260 - 65, 72, 130, 6, 0xfacc15, 1)
+      .rectangle(-65, 148, 130, 6, 0xfacc15, 1)
       .setOrigin(0, 0.5)
       .setVisible(false);
 
-    // Top-right: Mute & Pause buttons
+    this.centerHud.add([
+      this.scoreText,
+      this.highScoreText,
+      this.waveText,
+      this.comboText,
+      this.comboBarBg,
+      this.comboBarFill,
+    ]);
+
+    // Top-right container: SFX, FULL, PAUSE buttons
+    this.rightHud = this.add.container(w, 0);
+
     const muteBg = this.add
-      .rectangle(w - 224, 34, 148, 38, 0x0f172a, 0.85)
+      .rectangle(-322, 34, 130, 36, 0x0f172a, 0.85)
       .setStrokeStyle(2, 0x475569)
       .setInteractive({ useHandCursor: true });
-    this.muteBtnText = this.makeText(w - 224, 34, this.getMuteLabel(), {
-      font: "normal 17px custom",
+    this.muteBtnText = this.makeText(-322, 34, this.getMuteLabel(), {
+      font: "normal 15px custom",
       color: "#e2e8f0",
     }).setOrigin(0.5, 0.5);
 
@@ -377,12 +479,25 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
     muteBg.on("pointerout", () => muteBg.setStrokeStyle(2, 0x475569));
     muteBg.on("pointerdown", () => this.toggleSound());
 
-    const pauseBg = this.add
-      .rectangle(w - 78, 34, 124, 38, 0x0f172a, 0.85)
+    const fsBg = this.add
+      .rectangle(-190, 34, 114, 36, 0x0f172a, 0.85)
       .setStrokeStyle(2, 0x475569)
       .setInteractive({ useHandCursor: true });
-    this.pauseBtnText = this.makeText(w - 78, 34, "PAUSE", {
-      font: "normal 17px custom",
+    this.hudFsBtnText = this.makeText(-190, 34, this.getFullscreenShortLabel(), {
+      font: "normal 15px custom",
+      color: "#e2e8f0",
+    }).setOrigin(0.5, 0.5);
+
+    fsBg.on("pointerover", () => fsBg.setStrokeStyle(2, 0xfbbf24));
+    fsBg.on("pointerout", () => fsBg.setStrokeStyle(2, 0x475569));
+    fsBg.on("pointerdown", () => this.toggleFullscreen());
+
+    const pauseBg = this.add
+      .rectangle(-70, 34, 108, 36, 0x0f172a, 0.85)
+      .setStrokeStyle(2, 0x475569)
+      .setInteractive({ useHandCursor: true });
+    this.pauseBtnText = this.makeText(-70, 34, "PAUSE", {
+      font: "normal 15px custom",
       color: "#e2e8f0",
     }).setOrigin(0.5, 0.5);
 
@@ -394,6 +509,15 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
       }
     });
 
+    this.rightHud.add([
+      muteBg,
+      this.muteBtnText,
+      fsBg,
+      this.hudFsBtnText,
+      pauseBg,
+      this.pauseBtnText,
+    ]);
+
     this.hudContainer.add([
       staminaBg,
       this.staminaBarFill,
@@ -403,23 +527,15 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
       this.dashLabel,
       this.fireBuffBadge,
       this.aegisBuffBadge,
-      this.scoreText,
-      this.highScoreText,
-      this.waveText,
-      this.comboText,
-      this.comboBarBg,
-      this.comboBarFill,
-      muteBg,
-      this.muteBtnText,
-      pauseBg,
-      this.pauseBtnText,
+      this.centerHud,
+      this.rightHud,
     ]);
   }
 
   private createBossBar() {
     const cx = this.cameras.main.centerX;
     this.bossBarContainer = this.add
-      .container(cx, 152)
+      .container(cx, 186)
       .setDepth(185)
       .setVisible(false);
 
@@ -471,13 +587,34 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
     const cx = this.cameras.main.centerX;
 
     this.menuOverlay = this.add.container(0, 0).setDepth(210);
+    this.menuBackdrop = this.add.rectangle(cx, h / 2, w, h, 0x060913, 0.62);
+    this.menuCenter = this.add.container(cx, 0);
 
-    const backdrop = this.add.rectangle(cx, h / 2, w, h, 0x060913, 0.62);
+    // Top-right fullscreen toggle on title screen
+    this.menuFsContainer = this.add.container(w, 0);
+    const menuFsBg = this.add
+      .rectangle(-96, 34, 160, 38, 0x0f172a, 0.88)
+      .setStrokeStyle(2, 0x475569)
+      .setInteractive({ useHandCursor: true });
+    this.menuFsBtnText = this.makeText(
+      -96,
+      34,
+      this.getFullscreenMenuLabel(),
+      {
+        font: "normal 15px custom",
+        color: "#e2e8f0",
+      }
+    ).setOrigin(0.5, 0.5);
+    menuFsBg.on("pointerover", () => menuFsBg.setStrokeStyle(2, 0xfbbf24));
+    menuFsBg.on("pointerout", () => menuFsBg.setStrokeStyle(2, 0x475569));
+    menuFsBg.on("pointerdown", () => this.toggleFullscreen());
+    this.menuFsContainer.add([menuFsBg, this.menuFsBtnText]);
+
     const panel = this.add
-      .rectangle(cx, h / 2, 960, 472, 0x0f172a, 0.9)
+      .rectangle(0, h / 2, 960, 472, 0x0f172a, 0.9)
       .setStrokeStyle(3, 0xfbbf24);
 
-    const title = this.makeText(cx, 104, "KNIGHT BLADE", {
+    const title = this.makeText(0, 104, "KNIGHT BLADE", {
       font: "normal 74px custom",
       color: "#fde047",
       stroke: "#000000",
@@ -485,7 +622,7 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
     }).setOrigin(0.5, 0.5);
 
     const subtitle = this.makeText(
-      cx,
+      0,
       162,
       `BEST SCORE: ${this.highScore}   |   BEST WAVE: ${this.bestWave}`,
       {
@@ -497,11 +634,11 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
     ).setOrigin(0.5, 0.5);
 
     const playBtnBg = this.add
-      .rectangle(cx, 230, 290, 64, 0xb45309, 1)
+      .rectangle(0, 230, 290, 64, 0xb45309, 1)
       .setStrokeStyle(3, 0xfde047)
       .setInteractive({ useHandCursor: true });
 
-    const playBtnText = this.makeText(cx, 230, "PLAY", {
+    const playBtnText = this.makeText(0, 230, "PLAY", {
       font: "normal 42px custom",
       color: "#ffffff",
       stroke: "#000000",
@@ -523,10 +660,10 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
     });
 
     const controlsBox = this.add
-      .rectangle(cx, 392, 880, 198, 0x020617, 0.76)
+      .rectangle(0, 392, 880, 198, 0x020617, 0.76)
       .setStrokeStyle(2, 0x334155);
 
-    const controlsTitle = this.makeText(cx, 314, "CONTROLS", {
+    const controlsTitle = this.makeText(0, 314, "CONTROLS", {
       font: "normal 22px custom",
       color: "#38bdf8",
     }).setOrigin(0.5, 0.5);
@@ -549,11 +686,11 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
     leftRows.forEach(([keyLabel, desc], idx) => {
       const y = rowStartY + idx * rowStepY;
       controlItems.push(
-        this.makeText(cx - 410, y, keyLabel, {
+        this.makeText(-410, y, keyLabel, {
           font: "normal 17px custom",
           color: "#fde047",
         }).setOrigin(0, 0.5),
-        this.makeText(cx - 205, y, `:  ${desc}`, {
+        this.makeText(-205, y, `:  ${desc}`, {
           font: "normal 17px custom",
           color: "#e2e8f0",
         }).setOrigin(0, 0.5)
@@ -563,11 +700,11 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
     rightRows.forEach(([keyLabel, desc], idx) => {
       const y = rowStartY + idx * rowStepY;
       controlItems.push(
-        this.makeText(cx + 35, y, keyLabel, {
+        this.makeText(35, y, keyLabel, {
           font: "normal 17px custom",
           color: "#fde047",
         }).setOrigin(0, 0.5),
-        this.makeText(cx + 215, y, `:  ${desc}`, {
+        this.makeText(215, y, `:  ${desc}`, {
           font: "normal 17px custom",
           color: "#e2e8f0",
         }).setOrigin(0, 0.5)
@@ -575,7 +712,7 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
     });
 
     const tipText = this.makeText(
-      cx,
+      0,
       464,
       "TIP: Raise Shield right before impact to PARRY & reflect projectiles!",
       {
@@ -584,8 +721,7 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
       }
     ).setOrigin(0.5, 0.5);
 
-    this.menuOverlay.add([
-      backdrop,
+    this.menuCenter.add([
       panel,
       title,
       subtitle,
@@ -595,6 +731,12 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
       controlsTitle,
       ...controlItems,
       tipText,
+    ]);
+
+    this.menuOverlay.add([
+      this.menuBackdrop,
+      this.menuCenter,
+      this.menuFsContainer,
     ]);
   }
 
@@ -608,13 +750,15 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
       .setDepth(220)
       .setVisible(false);
 
-    const backdrop = this.add.rectangle(cx, h / 2, w, h, 0x020617, 0.72);
+    this.pauseBackdrop = this.add.rectangle(cx, h / 2, w, h, 0x020617, 0.72);
+    this.pauseCenter = this.add.container(cx, 0);
+
     const panel = this.add
-      .rectangle(cx, h / 2, 520, 400, 0x0f172a, 0.95)
+      .rectangle(0, h / 2, 520, 456, 0x0f172a, 0.95)
       .setStrokeStyle(3, 0x38bdf8);
 
-    const title = this.makeText(cx, h / 2 - 142, "PAUSED", {
-      font: "normal 54px custom",
+    const title = this.makeText(0, h / 2 - 176, "PAUSED", {
+      font: "normal 52px custom",
       color: "#ffffff",
       stroke: "#000000",
       strokeThickness: 6,
@@ -626,11 +770,11 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
       onClick: () => void
     ): Phaser.GameObjects.Text => {
       const bg = this.add
-        .rectangle(cx, y, 360, 52, 0x1e293b, 1)
+        .rectangle(0, y, 380, 48, 0x1e293b, 1)
         .setStrokeStyle(2, 0x64748b)
         .setInteractive({ useHandCursor: true });
-      const txt = this.makeText(cx, y, label, {
-        font: "normal 24px custom",
+      const txt = this.makeText(0, y, label, {
+        font: "normal 22px custom",
         color: "#f8fafc",
       }).setOrigin(0.5, 0.5);
       bg.on("pointerover", () => {
@@ -642,19 +786,26 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
         bg.setStrokeStyle(2, 0x64748b);
       });
       bg.on("pointerdown", onClick);
-      this.pauseOverlay.add([bg, txt]);
+      this.pauseCenter.add([bg, txt]);
       return txt;
     };
 
-    this.pauseOverlay.add([backdrop, panel, title]);
-    makeBtn(h / 2 - 58, "RESUME", () => this.togglePause());
-    makeBtn(h / 2 + 8, "RESTART", () => this.restartRun(true));
+    this.pauseCenter.add([panel, title]);
+    makeBtn(h / 2 - 96, "RESUME", () => this.togglePause());
+    makeBtn(h / 2 - 34, "RESTART", () => this.restartRun(true));
     this.pauseMuteBtn = makeBtn(
-      h / 2 + 74,
+      h / 2 + 28,
       `SOUND: ${this.soundManager.isMuted() ? "OFF" : "ON"}`,
       () => this.toggleSound()
     );
-    makeBtn(h / 2 + 140, "MAIN MENU", () => this.restartRun(false));
+    this.pauseFsBtn = makeBtn(
+      h / 2 + 90,
+      this.getFullscreenPauseLabel(),
+      () => this.toggleFullscreen()
+    );
+    makeBtn(h / 2 + 152, "MAIN MENU", () => this.restartRun(false));
+
+    this.pauseOverlay.add([this.pauseBackdrop, this.pauseCenter]);
   }
 
   private showGameOverOverlay() {
@@ -663,13 +814,14 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
     const cx = this.cameras.main.centerX;
 
     this.gameOverOverlay = this.add.container(0, 0).setDepth(230).setAlpha(0);
+    this.gameOverBackdrop = this.add.rectangle(cx, h / 2, w, h, 0x09040a, 0.74);
+    this.gameOverCenter = this.add.container(cx, 0);
 
-    const backdrop = this.add.rectangle(cx, h / 2, w, h, 0x09040a, 0.74);
     const panel = this.add
-      .rectangle(cx, h / 2, 760, 460, 0x111827, 0.95)
+      .rectangle(0, h / 2, 760, 460, 0x111827, 0.95)
       .setStrokeStyle(3, 0xef4444);
 
-    const title = this.makeText(cx, h / 2 - 172, "GAME OVER", {
+    const title = this.makeText(0, h / 2 - 172, "GAME OVER", {
       font: "normal 62px custom",
       color: "#ff4444",
       stroke: "#000000",
@@ -677,7 +829,7 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
     }).setOrigin(0.5, 0.5);
 
     const recordBadge = this.makeText(
-      cx,
+      0,
       h / 2 - 116,
       this.isNewRecord ? "NEW HIGH SCORE!" : `BEST SCORE: ${this.highScore}`,
       {
@@ -693,7 +845,7 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
     const ss = String(totalSec % 60).padStart(2, "0");
 
     const statsBox = this.add
-      .rectangle(cx, h / 2 + 8, 660, 190, 0x020617, 0.78)
+      .rectangle(0, h / 2 + 8, 660, 190, 0x020617, 0.78)
       .setStrokeStyle(2, 0x334155);
 
     const statRows: [string, string][] = [
@@ -708,11 +860,11 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
     statRows.forEach(([label, value], idx) => {
       const y = h / 2 - 60 + idx * 34;
       statItems.push(
-        this.makeText(cx - 295, y, label, {
+        this.makeText(-295, y, label, {
           font: "normal 20px custom",
           color: "#cbd5e1",
         }).setOrigin(0, 0.5),
-        this.makeText(cx + 295, y, value, {
+        this.makeText(295, y, value, {
           font: "normal 20px custom",
           color: "#fde047",
         }).setOrigin(1, 0.5)
@@ -721,10 +873,10 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
 
     // Buttons
     const retryBg = this.add
-      .rectangle(cx - 165, h / 2 + 158, 300, 56, 0xb45309, 1)
+      .rectangle(-165, h / 2 + 158, 300, 56, 0xb45309, 1)
       .setStrokeStyle(2, 0xfde047)
       .setInteractive({ useHandCursor: true });
-    const retryText = this.makeText(cx - 165, h / 2 + 158, "PLAY AGAIN [R]", {
+    const retryText = this.makeText(-165, h / 2 + 158, "PLAY AGAIN [R]", {
       font: "normal 22px custom",
       color: "#ffffff",
     }).setOrigin(0.5, 0.5);
@@ -737,10 +889,10 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
     });
 
     const menuBg = this.add
-      .rectangle(cx + 165, h / 2 + 158, 260, 56, 0x1e293b, 1)
+      .rectangle(165, h / 2 + 158, 260, 56, 0x1e293b, 1)
       .setStrokeStyle(2, 0x64748b)
       .setInteractive({ useHandCursor: true });
-    const menuText = this.makeText(cx + 165, h / 2 + 158, "MAIN MENU", {
+    const menuText = this.makeText(165, h / 2 + 158, "MAIN MENU", {
       font: "normal 22px custom",
       color: "#e2e8f0",
     }).setOrigin(0.5, 0.5);
@@ -752,8 +904,7 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
       this.restartRun(false);
     });
 
-    this.gameOverOverlay.add([
-      backdrop,
+    this.gameOverCenter.add([
       panel,
       title,
       recordBadge,
@@ -765,12 +916,66 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
       menuText,
     ]);
 
+    this.gameOverOverlay.add([this.gameOverBackdrop, this.gameOverCenter]);
+
     this.tweens.add({
       targets: this.gameOverOverlay,
       alpha: 1,
       duration: 380,
       ease: "Power2",
     });
+  }
+
+  private getFullscreenShortLabel(): string {
+    return this.scale.isFullscreen ? "EXIT FS" : "FULL";
+  }
+
+  private getFullscreenMenuLabel(): string {
+    return this.scale.isFullscreen ? "EXIT FULL" : "FULLSCREEN";
+  }
+
+  private getFullscreenPauseLabel(): string {
+    return `FULLSCREEN: ${this.scale.isFullscreen ? "ON" : "OFF"}`;
+  }
+
+  private updateFullscreenLabels() {
+    this.hudFsBtnText?.setText(this.getFullscreenShortLabel());
+    this.menuFsBtnText?.setText(this.getFullscreenMenuLabel());
+    this.pauseFsBtn?.setText(this.getFullscreenPauseLabel());
+  }
+
+  private toggleFullscreen() {
+    this.soundManager.unlock();
+    this.soundManager.uiClick();
+    if (this.scale.isFullscreen) {
+      this.scale.stopFullscreen();
+    } else {
+      this.scale.startFullscreen();
+    }
+    this.updateFullscreenLabels();
+  }
+
+  private handleResize(width: number, height: number) {
+    const cx = width / 2;
+    this.cameras.main.setViewport(0, 0, width, height);
+    this.background?.resize(width, height);
+    this.vfx?.resize(width, height);
+    this.knight?.recenter(cx);
+
+    this.centerHud?.setX(cx);
+    this.rightHud?.setX(width);
+    this.bossBarContainer?.setX(cx);
+    this.rightWarning?.setX(width - 32);
+
+    this.menuBackdrop?.setPosition(cx, height / 2).setSize(width, height);
+    this.menuCenter?.setX(cx);
+    this.menuFsContainer?.setX(width);
+
+    this.pauseBackdrop?.setPosition(cx, height / 2).setSize(width, height);
+    this.pauseCenter?.setX(cx);
+
+    this.gameOverBackdrop?.setPosition(cx, height / 2).setSize(width, height);
+    this.gameOverCenter?.setX(cx);
   }
 
   // ==================== STATE CONTROL ====================
@@ -1281,6 +1486,7 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
 
     if (this.state === "menu") {
       this.background.update(0.22 * dt);
+      this.updateFireflies(deltaMs, dt, -0.8 * dt);
       this.knight.update(deltaMs, false);
       if (Phaser.Input.Keyboard.JustDown(this.keyEnter)) {
         this.soundManager.unlock();
@@ -1359,8 +1565,9 @@ export class MainScene extends Phaser.Scene implements EnemySceneBridge {
     this.updateProjectiles(dt, worldDeltaX);
     this.updatePickups(deltaMs, worldDeltaX);
 
-    // Parallax Background
+    // Parallax Background & Ambient Fireflies
     this.background.update(worldDeltaX * -0.085);
+    this.updateFireflies(deltaMs, dt, worldDeltaX);
 
     // Update HUD
     this.updateHud(deltaMs);

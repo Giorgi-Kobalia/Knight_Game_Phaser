@@ -628,6 +628,12 @@ export class Knight {
     return requestedWorldSpeed;
   }
 
+  public recenter(cx: number) {
+    if (!this.knight) return;
+    this.knight.x = cx;
+    this.updateHitboxPositions();
+  }
+
   public destroy() {
     this.deactivateShield();
     this.destroyAttackHitbox();
