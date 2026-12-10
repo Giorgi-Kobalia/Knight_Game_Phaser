@@ -1,4 +1,7 @@
 export * from "./bacground.class";
+export * from "./projectile.class";
+export * from "./pickup.class";
+export * from "./entities/base-enemy.entity";
 export * from "./entities/knight.entity";
 export * from "./entities/archer.entity";
 export * from "./entities/necromancer.entity";

@@ -1,46 +1,50 @@
-# Knight Game — Phaser 3
+# Knight Blade — Phaser 3
 
-A side-scrolling action game built with **Phaser 3**, **TypeScript**, and **Vite**.
+A side-scrolling 2D action combat game built with **Phaser 3**, **TypeScript**, and **Vite**.
 
 ## Gameplay
 
-You play as a knight standing at the center of the screen. The world scrolls around you as you move. Survive as long as possible by defeating waves of enemies and defending with your shield.
+Play as a knight defending the forest against escalating waves of enemies and bosses. Time your shield for **Perfect Parries** to stun melee foes and reflect arrows and skulls back at attackers, dash through crowds with `E` or `Ctrl`, and chain kills for score multipliers.
 
-**Controls**
+### Controls
 
-| Key | Action |
-|-----|--------|
-| `A` | Move left |
-| `D` | Move right |
-| `Space` | Attack |
-| `Shift` | Block with shield |
+| Input | Action |
+|-------|--------|
+| `A` / `D` or `←` / `→` | Move left / right |
+| `Space` or `LMB` (also `F` / `J`) | Sword Attack |
+| `Shift` or `RMB` | Shield & Perfect Parry (raise right before impact) |
+| `E` or `Ctrl` | Dash (invincibility frames, passes through enemies) |
+| `Esc` / `P` | Pause |
+| `M` | Toggle Sound Effects |
+| `R` / `Enter` | Play Again (on Game Over) |
 
-## Enemies
+## Enemies & Bosses
 
-| Enemy | Score | Description |
-|-------|-------|-------------|
-| Ronin | +1 | Fast melee fighter, unlocked from the start |
-| Archer | +2 | Shoots arrows from range, unlocked at score 5 |
-| Necromancer | +3 | Launches skulls from distance, unlocked at score 10 |
-| Paladin | +4 | Armored boss with 2 HP, unlocked at score 20 |
-
-Enemy spawn rate increases as your score grows, reaching maximum difficulty at score 40.
+| Enemy | Base Score | Behavior |
+|-------|------------|----------|
+| Ronin | +10 | Fast melee fighter, active from Wave 1 |
+| Archer | +20 | Fires arrows from range and retreats while reloading, unlocked at Wave 2 |
+| Necromancer | +30 | Casts dark skulls from distance, unlocked at Wave 3 |
+| Paladin | +40 | Armored 2-HP warrior with hit-stagger, unlocked at Wave 4 |
+| Iron Paladin (Boss) | +150 | Multi-HP boss every 5th wave with Phase 2 Enrage at ≤50% HP |
 
 ## Features
 
-- Parallax background with 12 independent scroll layers
-- Lives system — 3 HP with invincibility frames after taking damage
-- Shield blocks melee hits and projectiles (arrows, skulls)
-- Physical collision — enemies push back against the knight
-- Score popups on kill, high score saved to `localStorage`
-- Unlock banners when new enemy types enter the arena
-- Adaptive spawn rate scaling with score
+- 12-layer parallax forest background with FPS-independent `delta`-time physics
+- Procedural Web Audio API SFX synthesizer (no external audio assets required)
+- Combat game feel: hitstop freeze, camera shake, impact sparks, blood bursts, run dust, dash afterimages, red damage vignette
+- Shield stamina, Guard Break, and **Perfect Parry** (stuns melee attackers & reflects projectiles back at enemies)
+- **Dash** on `E` / `Ctrl` with invincibility frames and HUD cooldown bar
+- **Combo multiplier** (`x2`–`x5`) with decay timer and floating score popups
+- **Enemy drops**: Heart (`+1 HP`, up to 5), Fire Blade (faster 2-damage strikes), Aegis Shield (infinite stamina)
+- Wave progression, Boss HP bar, and offscreen enemy edge indicators
+- Title menu, Pause overlay, and Game Over summary screen with persistent high score & best wave (`localStorage`)
 
 ## Tech Stack
 
-- [Phaser 3](https://phaser.io/) v3.88.2
-- TypeScript ~5.7.2
-- Vite v6.2.0
+- [Phaser 3](https://phaser.io/) v3.88
+- TypeScript 5.7
+- Vite 6.2
 
 ## Getting Started
 
@@ -49,10 +53,12 @@ npm install
 npm run dev
 ```
 
-Then open [http://localhost:5173](http://localhost:5173) in your browser.
+Open [http://localhost:3000](http://localhost:3000) in your browser.
 
-## Build
+## Build & Deployment
 
 ```bash
 npm run build
 ```
+
+Pushes to `main` automatically build and deploy `./dist` to GitHub Pages via [`.github/workflows/static.yml`](.github/workflows/static.yml).

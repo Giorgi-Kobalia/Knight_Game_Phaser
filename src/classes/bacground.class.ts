@@ -13,7 +13,7 @@ export class Background {
   init() {
     this.container = this.scene.add.container(0, 0);
 
-    bg_manifest.reverse().forEach((element) => {
+    [...bg_manifest].reverse().forEach((element) => {
       const layer = this.scene.add
         .tileSprite(
           0,

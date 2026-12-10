@@ -1,57 +1,152 @@
 import Phaser from "phaser";
 import { knight_constants } from "../../constants";
+import type { SoundManager } from "../../systems/sound.manager";
+import type { VfxManager } from "../../systems/vfx.manager";
 
 const KNIGHT = knight_constants;
 
-export class Knight extends Phaser.GameObjects.Sprite {
+export const KNIGHT_MAX_LIVES = 5;
+export const KNIGHT_START_LIVES = 3;
+export const KNIGHT_MAX_STAMINA = 100;
+export const KNIGHT_DASH_COOLDOWN_MS = 1100;
+export const KNIGHT_DASH_DURATION_MS = 210;
+export const KNIGHT_PARRY_WINDOW_MS = 210;
+
+export class Knight {
+  public scene: Phaser.Scene;
   public knight?: Phaser.GameObjects.Sprite;
+
   public canIdle: boolean = true;
-  public isShieldActevated: boolean = false;
+  public isShieldActivated: boolean = false;
   public dead: boolean = false;
   public isInvincible: boolean = false;
-  public lives: number = 3;
+  public lives: number = KNIGHT_START_LIVES;
   public isFullyDead: boolean = false;
+  public isAttacking: boolean = false;
+  public attackSwingId: number = 0;
+
+  // Stamina & Parry
+  public stamina: number = KNIGHT_MAX_STAMINA;
+  public guardBroken: boolean = false;
+  private guardBreakTimer: number = 0;
+  private parryWindowRemaining: number = 0;
+
+  // Dash (on SPACE)
+  public isDashing: boolean = false;
+  public dashDirection: number = 1; // 1 = right, -1 = left
+  public dashCooldownRemaining: number = 0;
+  private dashRemaining: number = 0;
+  private dashAfterimageTimer: number = 0;
+
+  // Buffs (ms remaining)
+  public fireBuffRemaining: number = 0;
+  public aegisBuffRemaining: number = 0;
+
+  // Hitboxes
   public hitbox?: Phaser.GameObjects.Rectangle;
   public attackHitbox?: Phaser.GameObjects.Rectangle;
   public shieldHitbox?: Phaser.GameObjects.Rectangle;
-  public isAttacking: boolean = false;
   public range?: Phaser.GameObjects.Rectangle;
 
+  // Dust timer
+  private dustTimer: number = 0;
+
+  // Inputs
   public keys?: {
     A: Phaser.Input.Keyboard.Key;
     D: Phaser.Input.Keyboard.Key;
+    LEFT: Phaser.Input.Keyboard.Key;
+    RIGHT: Phaser.Input.Keyboard.Key;
     SHIFT: Phaser.Input.Keyboard.Key;
     SPACE: Phaser.Input.Keyboard.Key;
+    E: Phaser.Input.Keyboard.Key;
+    CTRL: Phaser.Input.Keyboard.Key;
+    F: Phaser.Input.Keyboard.Key;
+    J: Phaser.Input.Keyboard.Key;
   };
 
-  constructor(scene: Phaser.Scene) {
-    super(scene, 0, 0, "");
+  private sound: SoundManager;
+  private vfx: VfxManager;
+  private onDamageCallback?: () => void;
+  private queuedMouseAttack: boolean = false;
+
+  constructor(
+    scene: Phaser.Scene,
+    sound: SoundManager,
+    vfx: VfxManager,
+    onDamageCallback?: () => void
+  ) {
     this.scene = scene;
+    this.sound = sound;
+    this.vfx = vfx;
+    this.onDamageCallback = onDamageCallback;
   }
 
-  init() {
-    this.knight = this.scene.add.sprite(830, 480, KNIGHT[0].spriteKey);
-    this.knight.scale = 3;
+  public init() {
+    const cx = this.scene.cameras.main.centerX;
+    this.knight = this.scene.add.sprite(cx, 480, KNIGHT[0].spriteKey);
+    this.knight.setScale(3);
     this.knight.setDepth(10);
 
+    const kb = this.scene.input.keyboard!;
     this.keys = {
-      A: this.scene.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.A),
-      D: this.scene.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.D),
-      SHIFT: this.scene.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.SHIFT),
-      SPACE: this.scene.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE),
+      A: kb.addKey(Phaser.Input.Keyboard.KeyCodes.A),
+      D: kb.addKey(Phaser.Input.Keyboard.KeyCodes.D),
+      LEFT: kb.addKey(Phaser.Input.Keyboard.KeyCodes.LEFT),
+      RIGHT: kb.addKey(Phaser.Input.Keyboard.KeyCodes.RIGHT),
+      SHIFT: kb.addKey(Phaser.Input.Keyboard.KeyCodes.SHIFT),
+      SPACE: kb.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE),
+      E: kb.addKey(Phaser.Input.Keyboard.KeyCodes.E),
+      CTRL: kb.addKey(Phaser.Input.Keyboard.KeyCodes.CTRL),
+      F: kb.addKey(Phaser.Input.Keyboard.KeyCodes.F),
+      J: kb.addKey(Phaser.Input.Keyboard.KeyCodes.J),
     };
 
     this.addHitboxes();
-    this.animations();
+    this.createAnimations();
+
+    // Sync sword hitbox strictly to the swing frames (frames 4..9 of 13)
+    this.knight.on(
+      "animationupdate",
+      (
+        anim: Phaser.Animations.Animation,
+        frame: Phaser.Animations.AnimationFrame
+      ) => {
+        if (!this.knight || anim.key !== "knight_attack") return;
+
+        if (frame.index >= 4 && frame.index <= 9) {
+          if (!this.attackHitbox) {
+            this.attackHitbox = this.scene.add.rectangle(
+              this.knight.flipX ? this.knight.x - 68 : this.knight.x + 68,
+              this.knight.y,
+              92,
+              105,
+              0xffff00,
+              0
+            );
+          }
+          if (frame.index === 5 && this.fireBuffRemaining > 0) {
+            this.vfx.spawnHitSparks(
+              this.knight.flipX ? this.knight.x - 75 : this.knight.x + 75,
+              this.knight.y,
+              0xff7b00,
+              7
+            );
+          }
+        } else if (frame.index > 9 && this.attackHitbox) {
+          this.attackHitbox.destroy();
+          this.attackHitbox = undefined;
+        }
+      }
+    );
 
     this.knight.on("animationcomplete", (anim: Phaser.Animations.Animation) => {
       if (anim.key === "knight_attack") {
         this.canIdle = true;
         this.isAttacking = false;
-
-        if (this.attackHitbox) {
-          this.attackHitbox.destroy();
-          this.attackHitbox = undefined;
+        this.destroyAttackHitbox();
+        if (this.knight) {
+          this.knight.anims.timeScale = 1;
         }
       }
 
@@ -70,46 +165,29 @@ export class Knight extends Phaser.GameObjects.Sprite {
     });
   }
 
-  getAllBounds() {
-    const bounds: { [key: string]: Phaser.Geom.Rectangle | null } = {};
+  private addHitboxes() {
+    if (!this.knight) return;
 
-    const hitboxes = [
-      { key: "hitbox", hitbox: this.hitbox },
-      { key: "attackHitbox", hitbox: this.attackHitbox },
-      { key: "shieldHitbox", hitbox: this.shieldHitbox },
-      { key: "range", hitbox: this.range },
-    ];
-
-    hitboxes.forEach(({ key, hitbox }) => {
-      bounds[key] = hitbox ? hitbox.getBounds() : null;
-    });
-
-    return bounds;
-  }
-
-  addHitboxes() {
     this.hitbox = this.scene.add.rectangle(
-      this.knight?.x,
-      this.knight?.y,
-      60,
-      100,
+      this.knight.x,
+      this.knight.y,
+      58,
+      102,
       0xff0000,
       0
     );
-    this.scene.physics.add.existing(this.hitbox);
 
     this.range = this.scene.add.rectangle(
-      this.knight?.x,
-      this.knight?.y,
+      this.knight.x,
+      this.knight.y,
       150,
       10,
       0x00ff00,
       0
     );
-    this.scene.physics.add.existing(this.range);
   }
 
-  animations() {
+  private createAnimations() {
     KNIGHT.forEach((element) => {
       if (!this.scene.anims.exists(element.animationKey)) {
         this.scene.anims.create({
@@ -125,71 +203,193 @@ export class Knight extends Phaser.GameObjects.Sprite {
     });
   }
 
-  idle() {
+  public isParryActive(): boolean {
+    return this.isShieldActivated && this.parryWindowRemaining > 0;
+  }
+
+  public isVulnerable(): boolean {
+    return !this.dead && !this.isInvincible && !this.isDashing;
+  }
+
+  public getAttackDamage(): number {
+    return this.fireBuffRemaining > 0 ? 2 : 1;
+  }
+
+  public getDashCooldownRatio(): number {
+    return Phaser.Math.Clamp(
+      1 - this.dashCooldownRemaining / KNIGHT_DASH_COOLDOWN_MS,
+      0,
+      1
+    );
+  }
+
+  public heal(amount: number = 1) {
+    if (this.dead) return;
+    this.lives = Math.min(KNIGHT_MAX_LIVES, this.lives + amount);
+  }
+
+  public applyFireBuff(durationMs: number = 8500) {
+    this.fireBuffRemaining = Math.max(this.fireBuffRemaining, durationMs);
+  }
+
+  public applyAegisBuff(durationMs: number = 8500) {
+    this.aegisBuffRemaining = Math.max(this.aegisBuffRemaining, durationMs);
+    this.stamina = KNIGHT_MAX_STAMINA;
+    this.guardBroken = false;
+  }
+
+  public onBlockedHit(isParry: boolean) {
+    if (isParry) {
+      this.stamina = Math.min(KNIGHT_MAX_STAMINA, this.stamina + 25);
+      this.sound.perfectParry();
+      return;
+    }
+
+    this.sound.shieldBlock();
+    if (this.aegisBuffRemaining <= 0) {
+      this.stamina = Math.max(0, this.stamina - 24);
+      if (this.stamina <= 0) {
+        this.triggerGuardBreak();
+      }
+    }
+  }
+
+  private triggerGuardBreak() {
+    this.guardBroken = true;
+    this.guardBreakTimer = 1350;
+    this.deactivateShield();
+    this.sound.guardBreak();
+    if (this.knight) {
+      this.vfx.floatingText(
+        this.knight.x,
+        this.knight.y - 75,
+        "GUARD BREAK!",
+        "#ff5555",
+        30
+      );
+      this.vfx.shake(150, 0.008);
+    }
+  }
+
+  public idle() {
     if (!this.knight) return;
     this.knight.play("knight_idle", true);
   }
 
-  walk() {
-    if (!this.knight || this.isAttacking) return;
+  private walk() {
+    if (!this.knight || this.isAttacking || this.isDashing) return;
     this.canIdle = true;
-    this.isShieldActevated = false;
+    this.deactivateShield();
     this.knight.play("knight_walk", true);
   }
 
-  shield() {
-    if (!this.knight || this.isShieldActevated || this.isAttacking) return;
-    this.canIdle = false;
-    this.knight.play("knight_shield", true);
-    this.knight.setTint(0x8888ff);
-    this.isShieldActevated = true;
+  private activateShield() {
+    if (
+      !this.knight ||
+      this.isAttacking ||
+      this.isDashing ||
+      this.guardBroken ||
+      this.stamina < 6
+    ) {
+      return;
+    }
 
-    if (!this.shieldHitbox) {
-      this.shieldHitbox = this.scene.add.rectangle(
-        this.knight.flipX ? this.knight.x - 45 : this.knight.x + 45,
-        this.knight.y,
-        70,
-        120,
-        0xffff00,
-        0
-      );
-      this.scene.physics.add.existing(this.shieldHitbox);
+    if (!this.isShieldActivated) {
+      this.isShieldActivated = true;
+      this.canIdle = false;
+      this.parryWindowRemaining = KNIGHT_PARRY_WINDOW_MS;
+      this.knight.play("knight_shield", true);
+
+      if (!this.shieldHitbox) {
+        this.shieldHitbox = this.scene.add.rectangle(
+          this.knight.flipX ? this.knight.x - 46 : this.knight.x + 46,
+          this.knight.y,
+          72,
+          122,
+          0xffff00,
+          0
+        );
+      }
     }
   }
 
-  destroyShieldIfDontUse() {
-    if (!this.isShieldActevated && this.shieldHitbox) {
+  private deactivateShield() {
+    if (!this.isShieldActivated && !this.shieldHitbox) return;
+    this.isShieldActivated = false;
+    this.parryWindowRemaining = 0;
+    if (this.shieldHitbox) {
       this.shieldHitbox.destroy();
       this.shieldHitbox = undefined;
-      this.knight?.clearTint();
     }
   }
 
-  attack() {
-    if (!this.knight) return;
+  public queueMouseAttack() {
+    if (!this.dead) {
+      this.queuedMouseAttack = true;
+    }
+  }
 
+  public attack() {
+    if (!this.knight || this.dead || this.isAttacking || this.isDashing) return;
+
+    this.deactivateShield();
     this.isAttacking = true;
     this.canIdle = false;
-    this.isShieldActevated = false;
-    this.knight.play("knight_attack", true);
+    this.attackSwingId++;
 
-    if (!this.attackHitbox) {
-      this.attackHitbox = this.scene.add.rectangle(
-        this.knight.x,
-        this.knight.y,
-        70,
-        100,
-        0xffff00,
-        0
-      );
-      this.scene.physics.add.existing(this.attackHitbox);
-    }
+    const hasFire = this.fireBuffRemaining > 0;
+    this.knight.anims.timeScale = hasFire ? 1.38 : 1;
+    this.knight.play("knight_attack", true);
+    this.sound.swordSwing(hasFire);
   }
 
-  takeDamage() {
-    if (!this.knight || this.dead || this.isInvincible) return;
+  private startDash(moveInput: number) {
+    if (
+      !this.knight ||
+      this.dead ||
+      this.isDashing ||
+      this.dashCooldownRemaining > 0
+    ) {
+      return;
+    }
+
+    this.deactivateShield();
+    if (this.isAttacking) {
+      this.isAttacking = false;
+      this.destroyAttackHitbox();
+      this.knight.anims.timeScale = 1;
+    }
+
+    if (moveInput !== 0) {
+      this.dashDirection = moveInput;
+      this.knight.setFlipX(moveInput < 0);
+    } else {
+      this.dashDirection = this.knight.flipX ? -1 : 1;
+    }
+
+    this.isDashing = true;
+    this.canIdle = false;
+    this.dashRemaining = KNIGHT_DASH_DURATION_MS;
+    this.dashCooldownRemaining = KNIGHT_DASH_COOLDOWN_MS;
+    this.dashAfterimageTimer = 0;
+
+    this.knight.play("knight_walk", true);
+    this.sound.dash();
+    this.vfx.spawnRunDust(
+      this.knight.x,
+      this.knight.y + 44,
+      this.dashDirection < 0
+    );
+  }
+
+  public takeDamage() {
+    if (!this.knight || !this.isVulnerable()) return;
 
     this.lives--;
+    this.deactivateShield();
+    this.sound.playerHurt();
+    this.vfx.flashDamage();
+    this.onDamageCallback?.();
 
     if (this.lives <= 0) {
       this.death();
@@ -199,10 +399,10 @@ export class Knight extends Phaser.GameObjects.Sprite {
     this.isInvincible = true;
     this.scene.tweens.add({
       targets: this.knight,
-      alpha: 0.15,
+      alpha: 0.2,
       duration: 80,
       yoyo: true,
-      repeat: 5,
+      repeat: 6,
       onComplete: () => {
         this.isInvincible = false;
         if (this.knight) this.knight.alpha = 1;
@@ -210,24 +410,28 @@ export class Knight extends Phaser.GameObjects.Sprite {
     });
   }
 
-  death() {
-    if (!this.knight) return;
+  public death() {
+    if (!this.knight || this.dead) return;
     this.canIdle = false;
     this.dead = true;
+    this.isDashing = false;
+    this.isAttacking = false;
+    this.deactivateShield();
+    this.destroyAttackHitbox();
+    this.knight.clearTint();
+    this.knight.anims.timeScale = 1;
     this.knight.play("knight_death", true);
+    this.sound.gameOver();
+  }
 
+  private destroyAttackHitbox() {
     if (this.attackHitbox) {
       this.attackHitbox.destroy();
       this.attackHitbox = undefined;
     }
-
-    if (this.shieldHitbox) {
-      this.shieldHitbox.destroy();
-      this.shieldHitbox = undefined;
-    }
   }
 
-  changeHitboxPosition() {
+  private updateHitboxPositions() {
     if (!this.knight) return;
 
     this.hitbox?.setPosition(this.knight.x, this.knight.y);
@@ -235,49 +439,200 @@ export class Knight extends Phaser.GameObjects.Sprite {
 
     if (this.attackHitbox) {
       this.attackHitbox.setPosition(
-        this.knight.flipX ? this.knight.x - 60 : this.knight.x + 60,
+        this.knight.flipX ? this.knight.x - 68 : this.knight.x + 68,
         this.knight.y
       );
     }
 
     if (this.shieldHitbox) {
       this.shieldHitbox.setPosition(
-        this.knight.flipX ? this.knight.x - 45 : this.knight.x + 45,
+        this.knight.flipX ? this.knight.x - 46 : this.knight.x + 46,
         this.knight.y
       );
     }
   }
 
-  update() {
-    if (!this.knight || !this.keys || this.dead) return;
+  private updateTint() {
+    if (!this.knight || this.dead) return;
 
-    const { A, D, SHIFT, SPACE } = this.keys;
-
-    this.changeHitboxPosition();
-    this.destroyShieldIfDontUse();
-
-    switch (true) {
-      case A.isDown:
-        this.knight.setFlipX(true);
-        this.walk();
-        break;
-
-      case D.isDown:
-        this.knight.setFlipX(false);
-        this.walk();
-        break;
-
-      case SHIFT.isDown:
-        this.shield();
-        break;
-
-      case SPACE.isDown:
-        this.attack();
-        break;
-
-      case this.canIdle && !this.isAttacking:
-        this.idle();
-        break;
+    if (this.isDashing) {
+      this.knight.setTint(0x93c5fd);
+    } else if (this.isParryActive()) {
+      this.knight.setTint(0xfff088);
+    } else if (this.isShieldActivated) {
+      this.knight.setTint(this.aegisBuffRemaining > 0 ? 0x38bdf8 : 0x8899ff);
+    } else if (this.fireBuffRemaining > 0) {
+      this.knight.setTint(0xffaa55);
+    } else if (this.aegisBuffRemaining > 0) {
+      this.knight.setTint(0xbae6fd);
+    } else {
+      this.knight.clearTint();
     }
+  }
+
+  public update(deltaMs: number, canControl: boolean): number {
+    if (!this.knight || !this.keys) return 0;
+
+    if (this.dead) {
+      this.updateHitboxPositions();
+      return 0;
+    }
+
+    const dtSec = deltaMs / 1000;
+
+    // Cooldowns & Buffs
+    if (this.dashCooldownRemaining > 0) {
+      this.dashCooldownRemaining = Math.max(
+        0,
+        this.dashCooldownRemaining - deltaMs
+      );
+    }
+    if (this.fireBuffRemaining > 0) {
+      this.fireBuffRemaining = Math.max(0, this.fireBuffRemaining - deltaMs);
+    }
+    if (this.aegisBuffRemaining > 0) {
+      this.aegisBuffRemaining = Math.max(0, this.aegisBuffRemaining - deltaMs);
+    }
+    if (this.guardBroken) {
+      this.guardBreakTimer -= deltaMs;
+      if (this.guardBreakTimer <= 0) {
+        this.guardBroken = false;
+        this.stamina = Math.max(this.stamina, 35);
+      }
+    }
+    if (this.parryWindowRemaining > 0) {
+      this.parryWindowRemaining = Math.max(
+        0,
+        this.parryWindowRemaining - deltaMs
+      );
+    }
+
+    if (!canControl) {
+      this.deactivateShield();
+      this.idle();
+      this.updateHitboxPositions();
+      this.updateTint();
+      return 0;
+    }
+
+    const { A, D, LEFT, RIGHT, SHIFT, SPACE, E, CTRL, F, J } = this.keys;
+    const pointer = this.scene.input.activePointer;
+    const rmbDown = pointer.rightButtonDown();
+
+    const moveLeft = A.isDown || LEFT.isDown;
+    const moveRight = D.isDown || RIGHT.isDown;
+    const moveInput = (moveRight ? 1 : 0) - (moveLeft ? 1 : 0);
+
+    // Trigger Dash on E or CTRL (can interrupt walk/idle/shield/attack!)
+    if (
+      Phaser.Input.Keyboard.JustDown(E) ||
+      Phaser.Input.Keyboard.JustDown(CTRL)
+    ) {
+      this.queuedMouseAttack = false;
+      this.startDash(moveInput);
+    }
+
+    // Active Dash movement
+    if (this.isDashing) {
+      this.queuedMouseAttack = false;
+      this.dashRemaining -= deltaMs;
+      this.dashAfterimageTimer += deltaMs;
+      if (this.dashAfterimageTimer >= 38) {
+        this.dashAfterimageTimer = 0;
+        this.vfx.spawnDashAfterimage(
+          this.knight,
+          this.fireBuffRemaining > 0 ? 0xff9944 : 0x60a5fa
+        );
+      }
+      if (this.dashRemaining <= 0) {
+        this.isDashing = false;
+        this.canIdle = true;
+      }
+      this.updateHitboxPositions();
+      this.updateTint();
+      // World moves opposite to knight direction at 2.6x walk speed
+      return this.dashDirection > 0 ? -15.5 : 15.5;
+    }
+
+    // Attack check (SPACE, LMB, F, or J)
+    const attackPressed =
+      Phaser.Input.Keyboard.JustDown(SPACE) ||
+      Phaser.Input.Keyboard.JustDown(F) ||
+      Phaser.Input.Keyboard.JustDown(J) ||
+      this.queuedMouseAttack;
+    this.queuedMouseAttack = false;
+
+    let requestedWorldSpeed = 0;
+
+    if (attackPressed && !this.isAttacking) {
+      // Allow facing toward pressed direction when attacking
+      if (moveInput < 0) this.knight.setFlipX(true);
+      else if (moveInput > 0) this.knight.setFlipX(false);
+      this.attack();
+    } else if (!this.isAttacking) {
+      const shieldHeld = SHIFT.isDown || rmbDown;
+
+      if (shieldHeld && !this.guardBroken && this.stamina > 0) {
+        if (moveInput < 0) this.knight.setFlipX(true);
+        else if (moveInput > 0) this.knight.setFlipX(false);
+        this.activateShield();
+      } else {
+        this.deactivateShield();
+
+        if (moveInput < 0) {
+          this.knight.setFlipX(true);
+          this.walk();
+          requestedWorldSpeed = 6.2;
+        } else if (moveInput > 0) {
+          this.knight.setFlipX(false);
+          this.walk();
+          requestedWorldSpeed = -6.2;
+        } else if (this.canIdle) {
+          this.idle();
+        }
+      }
+    }
+
+    // Stamina drain / regen
+    if (this.isShieldActivated) {
+      if (this.aegisBuffRemaining <= 0) {
+        this.stamina = Math.max(0, this.stamina - 24 * dtSec);
+        if (this.stamina <= 0) {
+          this.triggerGuardBreak();
+        }
+      }
+    } else {
+      const regenRate = this.guardBroken ? 18 : 34;
+      this.stamina = Math.min(
+        KNIGHT_MAX_STAMINA,
+        this.stamina + regenRate * dtSec
+      );
+    }
+
+    // Run dust particles
+    if (requestedWorldSpeed !== 0) {
+      this.dustTimer += deltaMs;
+      if (this.dustTimer >= 165) {
+        this.dustTimer = 0;
+        this.vfx.spawnRunDust(
+          this.knight.x,
+          this.knight.y + 46,
+          requestedWorldSpeed > 0
+        );
+      }
+    }
+
+    this.updateHitboxPositions();
+    this.updateTint();
+
+    return requestedWorldSpeed;
+  }
+
+  public destroy() {
+    this.deactivateShield();
+    this.destroyAttackHitbox();
+    this.hitbox?.destroy();
+    this.range?.destroy();
+    this.knight?.destroy();
   }
 }

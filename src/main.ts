@@ -8,11 +8,11 @@ const game = new Phaser.Game({
   type: Phaser.AUTO,
   width: 1800,
   height: 580,
-  title: "Phaser RPG",
+  title: "Knight Blade",
   scene: MainScene,
   url: import.meta.env.URL || "",
-  version: import.meta.env.VERSION || "0.0.1",
-  backgroundColor: "#fff",
+  version: import.meta.env.VERSION || "1.0.0",
+  backgroundColor: "#0C1122",
   pixelArt: true,
   physics: {
     default: "arcade",
@@ -24,10 +24,7 @@ const game = new Phaser.Game({
     mode: Phaser.Scale.FIT,
     autoCenter: Phaser.Scale.CENTER_BOTH,
   },
-  fps: {
-    target: 60,
-    forceSetTimeOut: true,
-  },
 });
 
+game.canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 gameBody?.appendChild(game.canvas);

@@ -1,325 +1,112 @@
 import Phaser from "phaser";
 import { archer_constants } from "../../constants";
-import { MainScene } from "../../scenes/main-scene.class";
+import { BaseEnemy, type EnemySceneBridge } from "./base-enemy.entity";
+import type { Knight } from "./knight.entity";
 
 const ARCHER = archer_constants;
 
-const OFFSCREEN_MARGIN = 200;
-
-export class Archer extends Phaser.GameObjects.Sprite {
-  public scene: Phaser.Scene;
-  public archer?: Phaser.GameObjects.Sprite;
-  public arrow?: Phaser.GameObjects.Sprite;
-  public canIdle: boolean = true;
-  public dead: boolean = false;
-  public isFullyDead: boolean = false;
-  public spawnPoint: number = 0;
-  public arrowReload: boolean = false;
-  public isAttacking: boolean = false;
-  public spawnOrientation: "left" | "right" = "right";
-
-  public hitbox?: Phaser.GameObjects.Rectangle;
-  public range?: Phaser.GameObjects.Rectangle;
-  public arrowHitbox?: Phaser.GameObjects.Rectangle;
-
-  constructor(scene: Phaser.Scene) {
-    super(scene, 0, 0, "");
-    this.scene = scene;
+export class Archer extends BaseEnemy {
+  constructor(scene: EnemySceneBridge) {
+    super(scene);
+    this.maxHp = 1;
+    this.hp = 1;
+    this.scoreValue = 20;
   }
 
-  init() {
-    this.spawnPoint = Math.random() < 0.5 ? 0 : this.scene.cameras.main.width;
-    this.spawnOrientation = this.spawnPoint === 0 ? "right" : "left";
+  public init(spawnSide?: "left" | "right") {
+    const { x, facingLeft } = this.getSpawnX(spawnSide);
+    this.sprite = this.scene.add.sprite(x, 480, ARCHER[0].spriteKey);
+    this.sprite.setScale(3);
+    this.sprite.setFlipX(facingLeft);
+    this.sprite.setDepth(9);
 
-    this.archer = this.scene.add.sprite(
-      this.spawnPoint,
-      480,
-      ARCHER[0].spriteKey
-    );
+    this.ensureAnimations(ARCHER);
 
-    this.archer.scale = 3;
-    this.archer.setFlipX(this.spawnOrientation === "left");
+    this.hitbox = this.scene.add.rectangle(x, 480, 44, 120, 0xff0000, 0);
+    this.range = this.scene.add.rectangle(x, 480, 820, 10, 0x00ff00, 0);
 
-    this.addHitboxes();
-    this.animations();
-
-    this.archer.on(
+    this.sprite.on(
       "animationupdate",
       (
         anim: Phaser.Animations.Animation,
         frame: Phaser.Animations.AnimationFrame
       ) => {
-        if (this.archer && anim.key === "archer_attack" && frame.index === 9) {
-          this.spawnArrow(this.archer.flipX);
+        if (
+          this.sprite &&
+          !this.dead &&
+          anim.key === "archer_attack" &&
+          frame.index === 9
+        ) {
+          this.scene.spawnProjectile(
+            this.sprite.x + (this.sprite.flipX ? -24 : 24),
+            this.sprite.y - 30,
+            this.sprite.flipX,
+            "arrow"
+          );
+          this.scene.soundManager.arrowShoot();
         }
       }
     );
 
-    this.archer.on("animationcomplete", (anim: Phaser.Animations.Animation) => {
+    this.sprite.on("animationcomplete", (anim: Phaser.Animations.Animation) => {
       if (anim.key === "archer_attack") {
         this.canIdle = true;
         this.isAttacking = false;
-        this.arrowReload = true;
-
-        this.scene.time.delayedCall(4000, () => {
-          this.arrowReload = false;
-        });
+        this.attackReloadRemaining = this.getAttackReloadMs();
       }
-
-      if (anim.key === "archer_death") {
-        this.scene.tweens.add({
-          targets: this.archer,
-          alpha: 0,
-          duration: 500,
-          onComplete: () => {
-            this.archer?.destroy();
-            this.archer = undefined;
-            this.isFullyDead = true;
-          },
-        });
-      }
+      this.handleDeathFade(anim.key);
     });
   }
 
-  addHitboxes() {
-    if (!this.archer) return;
-
-    this.hitbox = this.scene.add.rectangle(
-      this.archer.x,
-      this.archer.y,
-      40,
-      120,
-      0xff0000,
-      0
-    );
-    this.scene.physics.add.existing(this.hitbox);
-
-    this.range = this.scene.add.rectangle(
-      this.archer.x,
-      this.archer.y,
-      800,
-      10,
-      0x00ff00,
-      0
-    );
-    this.scene.physics.add.existing(this.range);
-  }
-
-  animations() {
-    ARCHER.forEach((element) => {
-      if (!this.scene.anims.exists(element.animationKey)) {
-        this.scene.anims.create({
-          key: element.animationKey,
-          frames: this.scene.anims.generateFrameNumbers(
-            element.spriteKey,
-            element.animConfiguration
-          ),
-          frameRate: element.frameRate,
-          repeat: element.repeat,
-        });
-      }
-    });
-  }
-
-  spawnArrow(direction: boolean) {
-    if (!this.archer || this.arrow) return;
-
-    this.arrow = this.scene.add.sprite(
-      this.archer.x,
-      this.archer.y - 30,
-      "Arrow"
-    );
-    this.arrow.scale = 3;
-    this.arrow.setFlipX(direction);
-    this.arrow.setData("velocity", direction ? -5 : 5);
-
-    this.arrowHitbox = this.scene.add.rectangle(
-      this.arrow.x,
-      this.arrow.y,
-      this.arrow.width * 3,
-      this.arrow.height * 3,
-      0xff0000,
-      0
-    );
-    this.scene.physics.add.existing(this.arrowHitbox);
-  }
-
-  updateArrowPosition(worldSpeed: number = 0) {
-    if (!this.arrow) return;
-    this.arrow.x += this.arrow.getData("velocity");
-    this.arrow.x += worldSpeed;
-    this.arrowHitbox?.setPosition(this.arrow.x, this.arrow.y);
-
-    const screenWidth = this.scene.cameras.main.width;
-    if (this.arrow.x < -100 || this.arrow.x > screenWidth + 100) {
-      this.destroyArrow();
-    }
-  }
-
-  destroyArrow() {
-    if (!this.arrow) return;
-    this.arrow.destroy();
-    this.arrow = undefined;
-
-    if (this.arrowHitbox) {
-      this.arrowHitbox.destroy();
-      this.arrowHitbox = undefined;
-    }
-  }
-
-  playAnimation(key: string, loop: boolean = true) {
-    if (!this.archer) return;
-    this.archer.play(key, loop);
-  }
-
-  idle() {
-    this.playAnimation("archer_idle", true);
-  }
-
-  attack() {
-    if (!this.archer || this.arrowReload) return;
-    this.isAttacking = true;
-    this.canIdle = false;
-    this.playAnimation("archer_attack", true);
-  }
-
-  death() {
-    if (!this.archer || this.dead) return;
-    this.canIdle = false;
-    this.dead = true;
-
-    const popupX = this.archer.x;
-    const popupY = this.archer.y;
-
-    this.hitbox?.destroy();
-    this.hitbox = undefined;
-    this.range?.destroy();
-    this.range = undefined;
-
-    if (this.scene instanceof MainScene) {
-      this.scene.increaseScore(2, popupX, popupY);
-    }
-
-    this.archer.setTint(0xffffff);
-    this.scene.time.delayedCall(80, () => {
-      this.archer?.clearTint();
-      this.playAnimation("archer_death", true);
-    });
-  }
-
-  walk(speed: number = 0) {
-    if (!this.archer || this.isAttacking) return;
-    this.canIdle = false;
-    this.playAnimation("archer_walk", true);
-    this.archer.x += speed;
-  }
-
-  cleanup() {
-    this.destroyArrow();
-    this.hitbox?.destroy();
-    this.hitbox = undefined;
-    this.range?.destroy();
-    this.range = undefined;
-    this.archer?.destroy();
-    this.archer = undefined;
-    this.isFullyDead = true;
-  }
-
-  updateHitboxePositions() {
-    if (!this.archer) return;
-
-    this.hitbox?.setPosition(
-      this.archer.flipX ? this.archer.x + 20 : this.archer.x - 20,
-      this.archer.y
-    );
-    this.range?.setPosition(this.archer.x, this.archer.y);
-  }
-
-  knightInteractions() {
-    const knight = (this.scene as MainScene).knight;
-
-    if (!knight.knight) this.idle();
-    if (!this.archer || !knight.knight) return;
-
-    if (
-      this.range &&
-      knight.range &&
-      Phaser.Geom.Intersects.RectangleToRectangle(
-        this.range.getBounds(),
-        knight.range.getBounds()
-      )
-    ) {
-      const directionToMove = knight.knight.x - this.archer.x;
-      if (directionToMove < 0) {
-        this.archer.setFlipX(true);
-      } else if (directionToMove > 0) {
-        this.archer.setFlipX(false);
-      }
-      this.canIdle = true;
-      this.attack();
-    } else {
-      this.walk(this.archer.flipX ? -3 : 3);
-    }
-
-    if (
-      this.hitbox &&
-      knight.attackHitbox &&
-      Phaser.Geom.Intersects.RectangleToRectangle(
-        this.hitbox.getBounds(),
-        knight.attackHitbox.getBounds()
-      )
-    ) {
-      this.death();
-    }
-
-    if (
-      this.arrow &&
-      this.arrowHitbox &&
-      knight.shieldHitbox &&
-      Phaser.Geom.Intersects.RectangleToRectangle(
-        this.arrowHitbox.getBounds(),
-        knight.shieldHitbox.getBounds()
-      )
-    ) {
-      this.destroyArrow();
-    }
-
-    if (
-      this.arrow &&
-      this.arrowHitbox &&
-      knight.hitbox &&
-      !knight.isInvincible &&
-      Phaser.Geom.Intersects.RectangleToRectangle(
-        this.arrowHitbox.getBounds(),
-        knight.hitbox.getBounds()
-      )
-    ) {
-      this.destroyArrow();
-      knight.takeDamage();
-    }
-  }
-
-  update(worldSpeed: number = 0) {
-    if (!this.archer) return;
-    this.archer.x += worldSpeed;
-    this.updateHitboxePositions();
-    this.updateArrowPosition(worldSpeed);
-
-    if (this.dead) return;
-
-    const screenWidth = this.scene.cameras.main.width;
-    if (
-      this.archer.x < -OFFSCREEN_MARGIN ||
-      this.archer.x > screenWidth + OFFSCREEN_MARGIN
-    ) {
-      this.cleanup();
+  protected updateAi(dt: number, knight: Knight) {
+    if (!this.sprite || !knight.knight) return;
+    if (knight.dead) {
+      this.idle();
       return;
     }
 
-    this.knightInteractions();
+    const dx = knight.knight.x - this.sprite.x;
+    const dist = Math.abs(dx);
 
-    if (this.canIdle) {
-      this.idle();
+    // Tactical retreat if Knight gets close while reloading!
+    if (!this.isAttacking && this.attackReloadRemaining > 0 && dist < 240) {
+      const retreatRight = dx < 0;
+      this.sprite.setFlipX(!retreatRight);
+      this.walk((retreatRight ? 1 : -1) * 2.5 * dt);
+      return;
     }
+
+    super.updateAi(dt, knight);
+  }
+
+  protected getIdleAnim(): string {
+    return "archer_idle";
+  }
+  protected getWalkAnim(): string {
+    return "archer_walk";
+  }
+  protected getAttackAnim(): string {
+    return "archer_attack";
+  }
+  protected getDeathAnim(): string {
+    return "archer_death";
+  }
+  protected getWalkSpeed(): number {
+    return 3.1;
+  }
+  protected getAttackReloadMs(): number {
+    return 3200;
+  }
+  protected getHpBarOffsetY(): number {
+    return -78;
+  }
+
+  protected updateHitboxPositions() {
+    if (!this.sprite) return;
+    this.hitbox?.setPosition(
+      this.sprite.flipX ? this.sprite.x + 18 : this.sprite.x - 18,
+      this.sprite.y
+    );
+    this.range?.setPosition(this.sprite.x, this.sprite.y);
   }
 }

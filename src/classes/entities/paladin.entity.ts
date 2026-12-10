@@ -1,349 +1,201 @@
 import Phaser from "phaser";
 import { paladin_constants } from "../../constants";
-import { MainScene } from "../../scenes/main-scene.class";
+import { BaseEnemy, type EnemySceneBridge } from "./base-enemy.entity";
 
 const PALADIN = paladin_constants;
 
-const OFFSCREEN_MARGIN = 200;
+export class Paladin extends BaseEnemy {
+  private enraged: boolean = false;
+  private hitStaggerRemaining: number = 0;
 
-export class Paladin extends Phaser.GameObjects.Sprite {
-  public scene: Phaser.Scene;
-  public paladin?: Phaser.GameObjects.Sprite;
-  public canIdle: boolean = true;
-  public dead: boolean = false;
-  public isFullyDead: boolean = false;
-  public spawnPoint: number = 0;
-  public attackReload: boolean = false;
-  public isAttacking: boolean = false;
-  public spawnOrientation: "left" | "right" = "right";
-
-  private hp: number = 2;
-  private hitCooldown: boolean = false;
-
-  public hitbox?: Phaser.GameObjects.Rectangle;
-  public range?: Phaser.GameObjects.Rectangle;
-  public attackHitbox?: Phaser.GameObjects.Rectangle;
-
-  constructor(scene: Phaser.Scene) {
-    super(scene, 0, 0, "");
-    this.scene = scene;
+  constructor(
+    scene: EnemySceneBridge,
+    isBoss: boolean = false,
+    bossCycle: number = 1
+  ) {
+    super(scene);
+    this.isBoss = isBoss;
+    this.maxHp = isBoss ? 6 + (bossCycle - 1) * 2 : 2;
+    this.hp = this.maxHp;
+    this.scoreValue = isBoss ? 150 : 40;
+    this.bossName = isBoss
+      ? bossCycle > 1
+        ? `IRON PALADIN MK.${bossCycle}`
+        : "IRON PALADIN"
+      : "";
   }
 
-  init() {
-    this.spawnPoint = Math.random() < 0.5 ? 0 : this.scene.cameras.main.width;
-    this.spawnOrientation = this.spawnPoint === 0 ? "right" : "left";
+  public init(spawnSide?: "left" | "right") {
+    const { x, facingLeft } = this.getSpawnX(spawnSide);
+    const baseY = this.isBoss ? 500 : 514;
+    this.sprite = this.scene.add.sprite(x, baseY, PALADIN[0].spriteKey);
+    this.sprite.setScale(this.isBoss ? 4.0 : 3);
+    this.sprite.setFlipX(facingLeft);
+    this.sprite.setDepth(this.isBoss ? 11 : 9);
 
-    this.paladin = this.scene.add.sprite(
-      this.spawnPoint,
-      514,
-      PALADIN[0].spriteKey
+    this.ensureAnimations(PALADIN);
+    this.createHpBar();
+
+    this.hitbox = this.scene.add.rectangle(
+      x,
+      480,
+      this.isBoss ? 62 : 46,
+      this.isBoss ? 140 : 120,
+      0xff0000,
+      0
+    );
+    this.range = this.scene.add.rectangle(
+      x,
+      480,
+      this.isBoss ? 135 : 100,
+      10,
+      0x00ff00,
+      0
     );
 
-    this.paladin.scale = 3;
-    this.paladin.setFlipX(this.spawnOrientation === "left");
-
-    this.animations();
-    this.addHitboxes();
-
-    this.paladin.on(
-      "animationcomplete",
-      (anim: Phaser.Animations.Animation) => {
-        if (anim.key === "paladin_attack") {
-          this.canIdle = true;
-          this.isAttacking = false;
-          this.attackReload = true;
-
-          this.scene.time.delayedCall(3000, () => {
-            this.attackReload = false;
-          });
-        }
-
-        if (anim.key === "paladin_hit") {
-          this.canIdle = true;
-          this.isAttacking = false;
-        }
-
-        if (anim.key === "paladin_death") {
-          this.scene.tweens.add({
-            targets: this.paladin,
-            alpha: 0,
-            duration: 500,
-            onComplete: () => {
-              this.paladin?.destroy();
-              this.paladin = undefined;
-              this.isFullyDead = true;
-            },
-          });
-        }
-      }
-    );
-
-    this.paladin.on(
+    this.sprite.on(
       "animationupdate",
       (
         anim: Phaser.Animations.Animation,
         frame: Phaser.Animations.AnimationFrame
       ) => {
-        if (
-          this.paladin &&
-          anim.key === "paladin_attack" &&
-          frame.index === 24
-        ) {
-          if (!this.attackHitbox) {
-            this.attackHitbox = this.scene.add.rectangle(
-              this.paladin.x,
-              this.paladin.y,
-              60,
-              100,
-              0xffff00,
-              0
-            );
-            this.scene.physics.add.existing(this.attackHitbox);
+        if (!this.sprite || this.dead || anim.key !== "paladin_attack") return;
+
+        if (frame.index === 23 && !this.attackHitbox) {
+          const reach = this.isBoss ? 105 : 82;
+          this.attackHitbox = this.scene.add.rectangle(
+            this.sprite.flipX ? this.sprite.x - reach : this.sprite.x + reach,
+            480,
+            this.isBoss ? 86 : 68,
+            115,
+            0xffff00,
+            0
+          );
+          if (this.isBoss) {
+            this.scene.vfx.shake(120, 0.007);
           }
         }
 
-        if (
-          this.paladin &&
-          anim.key === "paladin_attack" &&
-          frame.index === 26
-        ) {
-          if (this.attackHitbox) {
-            this.attackHitbox.destroy();
-            this.attackHitbox = undefined;
-          }
+        if (frame.index >= 27 && this.attackHitbox) {
+          this.destroyAttackHitbox();
         }
       }
     );
-  }
 
-  addHitboxes() {
-    if (!this.paladin) return;
-
-    this.hitbox = this.scene.add.rectangle(
-      this.paladin.x,
-      this.paladin.y,
-      40,
-      120,
-      0xff0000,
-      0
-    );
-    this.scene.physics.add.existing(this.hitbox);
-
-    this.range = this.scene.add.rectangle(
-      this.paladin.x,
-      this.paladin.y,
-      95,
-      10,
-      0x00ff00,
-      0
-    );
-    this.scene.physics.add.existing(this.range);
-  }
-
-  animations() {
-    PALADIN.forEach((element) => {
-      if (!this.scene.anims.exists(element.animationKey)) {
-        this.scene.anims.create({
-          key: element.animationKey,
-          frames: this.scene.anims.generateFrameNumbers(
-            element.spriteKey,
-            element.animConfiguration
-          ),
-          frameRate: element.frameRate,
-          repeat: element.repeat,
-        });
+    this.sprite.on("animationcomplete", (anim: Phaser.Animations.Animation) => {
+      if (anim.key === "paladin_attack") {
+        this.canIdle = true;
+        this.isAttacking = false;
+        this.attackReloadRemaining = this.getAttackReloadMs();
+        this.destroyAttackHitbox();
+        if (this.sprite) {
+          this.sprite.anims.timeScale = this.enraged ? 1.3 : 1;
+        }
       }
+
+      if (anim.key === "paladin_hit") {
+        this.canIdle = true;
+        this.isAttacking = false;
+      }
+
+      this.handleDeathFade(anim.key);
     });
   }
 
-  playAnimation(key: string, loop: boolean = true) {
-    if (!this.paladin) return;
-    this.paladin.play(key, loop);
-  }
+  protected onDamagedButAlive() {
+    if (!this.sprite) return;
 
-  idle() {
-    this.playAnimation("paladin_idle", true);
-  }
-
-  attack() {
-    if (!this.paladin || this.attackReload || this.hitCooldown) return;
-    this.isAttacking = true;
-    this.canIdle = false;
-    this.paladin.play("paladin_attack", true);
-  }
-
-  receiveDamage() {
-    if (!this.paladin || this.dead || this.hitCooldown) return;
-    this.hitCooldown = true;
-    this.hp--;
-
-    if (this.hp <= 0) {
-      this.death();
-      return;
-    }
-
-    // First hit: red flash + hit animation
-    this.isAttacking = true;
-    this.canIdle = false;
-
-    if (this.attackHitbox) {
-      this.attackHitbox.destroy();
-      this.attackHitbox = undefined;
-    }
-
-    this.paladin.setTint(0xff6666);
-    this.scene.time.delayedCall(80, () => {
-      this.paladin?.clearTint();
-      if (!this.dead) this.playAnimation("paladin_hit", true);
-    });
-
-    this.scene.time.delayedCall(700, () => {
-      this.hitCooldown = false;
-    });
-  }
-
-  death() {
-    if (!this.paladin || this.dead) return;
-    this.canIdle = false;
-    this.dead = true;
-
-    const popupX = this.paladin.x;
-    const popupY = this.paladin.y;
-
-    this.hitbox?.destroy();
-    this.hitbox = undefined;
-    this.range?.destroy();
-    this.range = undefined;
-
-    if (this.attackHitbox) {
-      this.attackHitbox.destroy();
-      this.attackHitbox = undefined;
-    }
-
-    if (this.scene instanceof MainScene) {
-      this.scene.increaseScore(4, popupX, popupY);
-    }
-
-    this.paladin.setTint(0xffffff);
-    this.scene.time.delayedCall(80, () => {
-      this.paladin?.clearTint();
-      this.playAnimation("paladin_death", true);
-    });
-  }
-
-  walk(speed: number = 0) {
-    if (!this.paladin || this.isAttacking || this.hitCooldown) return;
-    this.canIdle = false;
-    this.playAnimation("paladin_walk", true);
-    this.paladin.x += speed;
-  }
-
-  cleanup() {
-    this.attackHitbox?.destroy();
-    this.attackHitbox = undefined;
-    this.hitbox?.destroy();
-    this.hitbox = undefined;
-    this.range?.destroy();
-    this.range = undefined;
-    this.paladin?.destroy();
-    this.paladin = undefined;
-    this.isFullyDead = true;
-  }
-
-  updateHitboxePositions() {
-    if (!this.paladin) return;
-
-    this.hitbox?.setPosition(this.paladin.x, 480);
-    this.range?.setPosition(this.paladin.x, 480);
-
-    if (this.attackHitbox) {
-      this.attackHitbox.setPosition(
-        this.paladin.flipX ? this.paladin.x - 80 : this.paladin.x + 80,
-        480
+    // Boss Phase 2 Enrage at <= 50% HP
+    if (this.isBoss && !this.enraged && this.hp <= Math.ceil(this.maxHp / 2)) {
+      this.enraged = true;
+      this.sprite.anims.timeScale = 1.3;
+      this.scene.soundManager.bossWarning();
+      this.scene.vfx.shake(220, 0.01);
+      this.scene.vfx.spawnHitSparks(this.sprite.x, this.sprite.y - 30, 0xff3b5c, 22);
+      this.scene.vfx.floatingText(
+        this.sprite.x,
+        this.sprite.y - 110,
+        "ENRAGED!",
+        "#ff4455",
+        38
       );
     }
+
+    // Play hit stagger animation (boss resists stagger mid-attack unless stunned)
+    if (!this.isBoss || !this.isAttacking) {
+      this.hitStaggerRemaining = 360;
+      this.isAttacking = false;
+      this.canIdle = false;
+      this.destroyAttackHitbox();
+      this.playAnim("paladin_hit", true);
+    }
   }
 
-  knightInteractions() {
-    const knight = (this.scene as MainScene).knight;
+  public update(deltaMs: number, dt: number, worldDeltaX: number) {
+    if (this.hitStaggerRemaining > 0) {
+      this.hitStaggerRemaining = Math.max(0, this.hitStaggerRemaining - deltaMs);
+    }
+    super.update(deltaMs, dt, worldDeltaX);
+  }
 
-    if (!knight.knight) this.idle();
-    if (!this.paladin || !knight.knight) return;
+  public walk(dx: number) {
+    if (this.hitStaggerRemaining > 0) return;
+    super.walk(dx);
+  }
 
-    if (
-      this.range &&
-      knight.range &&
-      Phaser.Geom.Intersects.RectangleToRectangle(
-        this.range.getBounds(),
-        knight.range.getBounds()
-      )
-    ) {
-      const directionToMove = knight.knight.x - this.paladin.x;
-      if (directionToMove < 0) {
-        this.paladin.setFlipX(true);
-      } else if (directionToMove > 0) {
-        this.paladin.setFlipX(false);
-      }
-      this.canIdle = true;
-      this.attack();
+  public attack() {
+    if (this.hitStaggerRemaining > 0) return;
+    if (this.sprite && this.enraged) {
+      this.sprite.anims.timeScale = 1.3;
+    }
+    super.attack();
+  }
+
+  protected applyIdleTint() {
+    if (!this.sprite) return;
+    if (this.enraged) {
+      this.sprite.setTint(0xff6b6b);
+    } else if (this.isBoss) {
+      this.sprite.setTint(0xffd27d);
     } else {
-      this.walk(this.paladin.flipX ? -3 : 3);
-    }
-
-    if (
-      this.hitbox &&
-      knight.attackHitbox &&
-      Phaser.Geom.Intersects.RectangleToRectangle(
-        this.hitbox.getBounds(),
-        knight.attackHitbox.getBounds()
-      )
-    ) {
-      this.receiveDamage();
-    }
-
-    if (this.attackHitbox) {
-      const attackBounds = this.attackHitbox.getBounds();
-
-      const hitShield =
-        knight.shieldHitbox &&
-        Phaser.Geom.Intersects.RectangleToRectangle(
-          attackBounds,
-          knight.shieldHitbox.getBounds()
-        );
-
-      if (!hitShield && knight.hitbox && !knight.isInvincible) {
-        const hitKnight = Phaser.Geom.Intersects.RectangleToRectangle(
-          attackBounds,
-          knight.hitbox.getBounds()
-        );
-
-        if (hitKnight) {
-          knight.takeDamage();
-        }
-      }
+      this.sprite.clearTint();
     }
   }
 
-  update(worldSpeed: number = 0) {
-    if (!this.paladin) return;
-    this.paladin.x += worldSpeed;
-    this.updateHitboxePositions();
+  protected getIdleAnim(): string {
+    return "paladin_idle";
+  }
+  protected getWalkAnim(): string {
+    return "paladin_walk";
+  }
+  protected getAttackAnim(): string {
+    return "paladin_attack";
+  }
+  protected getDeathAnim(): string {
+    return "paladin_death";
+  }
+  protected getWalkSpeed(): number {
+    if (this.enraged) return 4.3;
+    return this.isBoss ? 3.2 : 3.0;
+  }
+  protected getAttackReloadMs(): number {
+    if (this.enraged) return 1500;
+    return this.isBoss ? 2200 : 2600;
+  }
+  protected getHpBarOffsetY(): number {
+    return this.isBoss ? -128 : -106;
+  }
 
-    if (this.dead) return;
-
-    const screenWidth = this.scene.cameras.main.width;
-    if (
-      this.paladin.x < -OFFSCREEN_MARGIN ||
-      this.paladin.x > screenWidth + OFFSCREEN_MARGIN
-    ) {
-      this.cleanup();
-      return;
-    }
-
-    this.knightInteractions();
-
-    if (this.canIdle) {
-      this.idle();
+  protected updateHitboxPositions() {
+    if (!this.sprite) return;
+    this.hitbox?.setPosition(this.sprite.x, 480);
+    this.range?.setPosition(this.sprite.x, 480);
+    if (this.attackHitbox) {
+      const reach = this.isBoss ? 105 : 82;
+      this.attackHitbox.setPosition(
+        this.sprite.flipX ? this.sprite.x - reach : this.sprite.x + reach,
+        480
+      );
     }
   }
 }
