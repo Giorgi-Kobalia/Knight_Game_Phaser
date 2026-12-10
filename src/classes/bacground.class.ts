@@ -1,5 +1,6 @@
 import Phaser from "phaser";
 import { bg_manifest } from "../manifests";
+import { getViewHeight, getViewWidth } from "../utils/viewport.helper";
 
 export class Background {
   private scene: Phaser.Scene;
@@ -18,8 +19,8 @@ export class Background {
         .tileSprite(
           0,
           0,
-          this.scene.cameras.main.width,
-          this.scene.cameras.main.height,
+          getViewWidth(this.scene),
+          getViewHeight(this.scene),
           element.key
         )
         .setOrigin(0, 0);
@@ -33,6 +34,18 @@ export class Background {
     this.layers.forEach((layer) => {
       layer.width = width;
       layer.height = height;
+    });
+  }
+
+  public setAtmosphereTint(color: number | null) {
+    this.layers.forEach((layer, index) => {
+      if (color === null) {
+        layer.clearTint();
+      } else if (index < 10) {
+        layer.setTint(color);
+      } else {
+        layer.clearTint();
+      }
     });
   }
 

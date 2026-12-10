@@ -209,4 +209,25 @@ export class SoundManager {
     this.playTone(349.23, 330, 0.22, "sawtooth", 0.16, 0.2);
     this.playTone(293.66, 220, 0.48, "sawtooth", 0.18, 0.4);
   }
+
+  public coinPickup() {
+    this.playTone(987.77, 987.77, 0.07, "square", 0.1, 0);
+    this.playTone(1318.5, 1318.5, 0.16, "square", 0.11, 0.06);
+  }
+
+  public bombExplosion() {
+    this.playTone(150, 32, 0.42, "sawtooth", 0.26, 0);
+    this.playTone(95, 28, 0.48, "triangle", 0.22, 0.02);
+    this.playNoise(0.38, 1800, 140, 0.28, "lowpass", 0);
+  }
+
+  public bossBlink() {
+    this.playTone(680, 220, 0.14, "sine", 0.13, 0);
+    this.playNoise(0.12, 2400, 700, 0.11, "bandpass", 0);
+  }
+
+  public summon() {
+    this.playTone(196, 392, 0.25, "sawtooth", 0.13, 0);
+    this.playTone(293.66, 587.33, 0.28, "triangle", 0.12, 0.08);
+  }
 }

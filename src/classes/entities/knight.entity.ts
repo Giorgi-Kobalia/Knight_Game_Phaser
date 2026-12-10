@@ -2,6 +2,7 @@ import Phaser from "phaser";
 import { knight_constants } from "../../constants";
 import type { SoundManager } from "../../systems/sound.manager";
 import type { VfxManager } from "../../systems/vfx.manager";
+import { getViewCenterX } from "../../utils/viewport.helper";
 
 const KNIGHT = knight_constants;
 
@@ -31,16 +32,18 @@ export class Knight {
   private guardBreakTimer: number = 0;
   private parryWindowRemaining: number = 0;
 
-  // Dash (on SPACE)
+  // Dash (on E / CTRL)
   public isDashing: boolean = false;
   public dashDirection: number = 1; // 1 = right, -1 = left
   public dashCooldownRemaining: number = 0;
+  public dashSwingId: number = 0;
   private dashRemaining: number = 0;
   private dashAfterimageTimer: number = 0;
 
   // Buffs (ms remaining)
   public fireBuffRemaining: number = 0;
   public aegisBuffRemaining: number = 0;
+  public hasteBuffRemaining: number = 0;
 
   // Hitboxes
   public hitbox?: Phaser.GameObjects.Rectangle;
@@ -68,22 +71,25 @@ export class Knight {
   private sound: SoundManager;
   private vfx: VfxManager;
   private onDamageCallback?: () => void;
+  private onFireWaveCallback?: (x: number, y: number, goingLeft: boolean) => void;
   private queuedMouseAttack: boolean = false;
 
   constructor(
     scene: Phaser.Scene,
     sound: SoundManager,
     vfx: VfxManager,
-    onDamageCallback?: () => void
+    onDamageCallback?: () => void,
+    onFireWaveCallback?: (x: number, y: number, goingLeft: boolean) => void
   ) {
     this.scene = scene;
     this.sound = sound;
     this.vfx = vfx;
     this.onDamageCallback = onDamageCallback;
+    this.onFireWaveCallback = onFireWaveCallback;
   }
 
   public init() {
-    const cx = this.scene.cameras.main.centerX;
+    const cx = getViewCenterX(this.scene);
     this.knight = this.scene.add.sprite(cx, 480, KNIGHT[0].spriteKey);
     this.knight.setScale(3);
     this.knight.setDepth(10);
@@ -126,11 +132,14 @@ export class Knight {
             );
           }
           if (frame.index === 5 && this.fireBuffRemaining > 0) {
-            this.vfx.spawnHitSparks(
-              this.knight.flipX ? this.knight.x - 75 : this.knight.x + 75,
-              this.knight.y,
-              0xff7b00,
-              7
+            const waveX = this.knight.flipX
+              ? this.knight.x - 58
+              : this.knight.x + 58;
+            this.vfx.spawnHitSparks(waveX, this.knight.y, 0xff7b00, 9);
+            this.onFireWaveCallback?.(
+              waveX,
+              this.knight.y - 6,
+              this.knight.flipX
             );
           }
         } else if (frame.index > 9 && this.attackHitbox) {
@@ -215,27 +224,42 @@ export class Knight {
     return this.fireBuffRemaining > 0 ? 2 : 1;
   }
 
+  public getCurrentDashCooldownMs(): number {
+    return this.hasteBuffRemaining > 0
+      ? KNIGHT_DASH_COOLDOWN_MS * 0.5
+      : KNIGHT_DASH_COOLDOWN_MS;
+  }
+
   public getDashCooldownRatio(): number {
     return Phaser.Math.Clamp(
-      1 - this.dashCooldownRemaining / KNIGHT_DASH_COOLDOWN_MS,
+      1 - this.dashCooldownRemaining / this.getCurrentDashCooldownMs(),
       0,
       1
     );
   }
 
-  public heal(amount: number = 1) {
-    if (this.dead) return;
+  public heal(amount: number = 1): boolean {
+    if (this.dead || this.lives >= KNIGHT_MAX_LIVES) return false;
     this.lives = Math.min(KNIGHT_MAX_LIVES, this.lives + amount);
+    return true;
   }
 
-  public applyFireBuff(durationMs: number = 8500) {
+  public applyFireBuff(durationMs: number = 9000) {
     this.fireBuffRemaining = Math.max(this.fireBuffRemaining, durationMs);
   }
 
-  public applyAegisBuff(durationMs: number = 8500) {
+  public applyAegisBuff(durationMs: number = 9000) {
     this.aegisBuffRemaining = Math.max(this.aegisBuffRemaining, durationMs);
     this.stamina = KNIGHT_MAX_STAMINA;
     this.guardBroken = false;
+  }
+
+  public applyHasteBuff(durationMs: number = 9000) {
+    this.hasteBuffRemaining = Math.max(this.hasteBuffRemaining, durationMs);
+    this.dashCooldownRemaining = Math.min(
+      this.dashCooldownRemaining,
+      this.getCurrentDashCooldownMs()
+    );
   }
 
   public onBlockedHit(isParry: boolean) {
@@ -297,7 +321,10 @@ export class Knight {
     if (!this.isShieldActivated) {
       this.isShieldActivated = true;
       this.canIdle = false;
-      this.parryWindowRemaining = KNIGHT_PARRY_WINDOW_MS;
+      this.parryWindowRemaining =
+        this.aegisBuffRemaining > 0
+          ? KNIGHT_PARRY_WINDOW_MS + 130
+          : KNIGHT_PARRY_WINDOW_MS;
       this.knight.play("knight_shield", true);
 
       if (!this.shieldHitbox) {
@@ -369,8 +396,9 @@ export class Knight {
 
     this.isDashing = true;
     this.canIdle = false;
+    this.dashSwingId++;
     this.dashRemaining = KNIGHT_DASH_DURATION_MS;
-    this.dashCooldownRemaining = KNIGHT_DASH_COOLDOWN_MS;
+    this.dashCooldownRemaining = this.getCurrentDashCooldownMs();
     this.dashAfterimageTimer = 0;
 
     this.knight.play("knight_walk", true);
@@ -456,13 +484,17 @@ export class Knight {
     if (!this.knight || this.dead) return;
 
     if (this.isDashing) {
-      this.knight.setTint(0x93c5fd);
+      this.knight.setTint(
+        this.hasteBuffRemaining > 0 ? 0x34d399 : 0x93c5fd
+      );
     } else if (this.isParryActive()) {
       this.knight.setTint(0xfff088);
     } else if (this.isShieldActivated) {
       this.knight.setTint(this.aegisBuffRemaining > 0 ? 0x38bdf8 : 0x8899ff);
     } else if (this.fireBuffRemaining > 0) {
       this.knight.setTint(0xffaa55);
+    } else if (this.hasteBuffRemaining > 0) {
+      this.knight.setTint(0x6ee7b7);
     } else if (this.aegisBuffRemaining > 0) {
       this.knight.setTint(0xbae6fd);
     } else {
@@ -492,6 +524,9 @@ export class Knight {
     }
     if (this.aegisBuffRemaining > 0) {
       this.aegisBuffRemaining = Math.max(0, this.aegisBuffRemaining - deltaMs);
+    }
+    if (this.hasteBuffRemaining > 0) {
+      this.hasteBuffRemaining = Math.max(0, this.hasteBuffRemaining - deltaMs);
     }
     if (this.guardBroken) {
       this.guardBreakTimer -= deltaMs;
@@ -539,10 +574,13 @@ export class Knight {
       this.dashAfterimageTimer += deltaMs;
       if (this.dashAfterimageTimer >= 38) {
         this.dashAfterimageTimer = 0;
-        this.vfx.spawnDashAfterimage(
-          this.knight,
-          this.fireBuffRemaining > 0 ? 0xff9944 : 0x60a5fa
-        );
+        const ghostTint =
+          this.hasteBuffRemaining > 0
+            ? 0x34d399
+            : this.fireBuffRemaining > 0
+            ? 0xff9944
+            : 0x60a5fa;
+        this.vfx.spawnDashAfterimage(this.knight, ghostTint);
       }
       if (this.dashRemaining <= 0) {
         this.isDashing = false;
@@ -550,8 +588,8 @@ export class Knight {
       }
       this.updateHitboxPositions();
       this.updateTint();
-      // World moves opposite to knight direction at 2.6x walk speed
-      return this.dashDirection > 0 ? -15.5 : 15.5;
+      const dashSpeed = this.hasteBuffRemaining > 0 ? 18.2 : 15.5;
+      return this.dashDirection > 0 ? -dashSpeed : dashSpeed;
     }
 
     // Attack check (SPACE, LMB, F, or J)
@@ -579,14 +617,15 @@ export class Knight {
       } else {
         this.deactivateShield();
 
+        const moveSpeed = this.hasteBuffRemaining > 0 ? 8.3 : 6.2;
         if (moveInput < 0) {
           this.knight.setFlipX(true);
           this.walk();
-          requestedWorldSpeed = 6.2;
+          requestedWorldSpeed = moveSpeed;
         } else if (moveInput > 0) {
           this.knight.setFlipX(false);
           this.walk();
-          requestedWorldSpeed = -6.2;
+          requestedWorldSpeed = -moveSpeed;
         } else if (this.canIdle) {
           this.idle();
         }

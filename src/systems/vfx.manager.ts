@@ -1,5 +1,6 @@
 import Phaser from "phaser";
 import { createText } from "../utils/text.helper";
+import { getViewHeight, getViewWidth } from "../utils/viewport.helper";
 
 export class VfxManager {
   private scene: Phaser.Scene;
@@ -15,10 +16,9 @@ export class VfxManager {
 
     this.vignette = this.scene.add.graphics();
     this.vignette.setDepth(250);
-    this.vignette.setScrollFactor(0);
     this.drawVignette(
-      this.scene.cameras.main.width,
-      this.scene.cameras.main.height
+      getViewWidth(this.scene),
+      getViewHeight(this.scene)
     );
     this.vignette.setAlpha(0);
   }
@@ -82,6 +82,89 @@ export class VfxManager {
       g.fillStyle(0xe0f2fe, 1);
       g.fillRect(5, 4, 6, 5);
       g.generateTexture("vfx_aegis_icon", 16, 18);
+      g.destroy();
+    }
+    if (!this.scene.textures.exists("vfx_haste_icon")) {
+      const g = this.scene.add.graphics();
+      g.fillStyle(0x10b981, 1);
+      g.fillRect(8, 1, 5, 4);
+      g.fillRect(5, 5, 6, 4);
+      g.fillRect(3, 9, 10, 3);
+      g.fillRect(7, 12, 5, 3);
+      g.fillRect(5, 15, 4, 3);
+      g.fillStyle(0xa7f3d0, 1);
+      g.fillRect(7, 5, 3, 4);
+      g.fillRect(5, 9, 5, 2);
+      g.generateTexture("vfx_haste_icon", 16, 18);
+      g.destroy();
+    }
+    if (!this.scene.textures.exists("vfx_bomb_icon")) {
+      const g = this.scene.add.graphics();
+      g.fillStyle(0xfbbf24, 1);
+      g.fillRect(9, 1, 3, 2);
+      g.fillStyle(0xff4444, 1);
+      g.fillRect(11, 0, 2, 2);
+      g.fillStyle(0x334155, 1);
+      g.fillRect(6, 3, 4, 3);
+      g.fillStyle(0x1e293b, 1);
+      g.fillRect(3, 6, 10, 9);
+      g.fillRect(5, 5, 6, 11);
+      g.fillStyle(0xef4444, 1);
+      g.fillRect(6, 8, 4, 4);
+      g.fillStyle(0xfef08a, 1);
+      g.fillRect(7, 9, 2, 2);
+      g.generateTexture("vfx_bomb_icon", 16, 18);
+      g.destroy();
+    }
+    if (!this.scene.textures.exists("vfx_gold_icon")) {
+      const g = this.scene.add.graphics();
+      g.fillStyle(0xd97706, 1);
+      g.fillRect(4, 2, 8, 14);
+      g.fillRect(2, 4, 12, 10);
+      g.fillStyle(0xfde047, 1);
+      g.fillRect(4, 4, 8, 10);
+      g.fillStyle(0xffffff, 1);
+      g.fillRect(5, 5, 2, 4);
+      g.generateTexture("vfx_gold_icon", 16, 18);
+      g.destroy();
+    }
+    if (!this.scene.textures.exists("vfx_flame_wave")) {
+      const g = this.scene.add.graphics();
+      g.fillStyle(0xff5500, 0.95);
+      g.fillRect(2, 2, 10, 28);
+      g.fillRect(8, 6, 6, 20);
+      g.fillStyle(0xffcc22, 1);
+      g.fillRect(4, 5, 7, 22);
+      g.fillStyle(0xffffff, 1);
+      g.fillRect(6, 9, 3, 14);
+      g.generateTexture("vfx_flame_wave", 16, 32);
+      g.destroy();
+    }
+    if (!this.scene.textures.exists("vfx_shockwave")) {
+      // Crisp sweeping crimson-gold crescent sword slash ("splash wave")
+      const g = this.scene.add.graphics();
+      // Outer crimson crescent arc (facing right; flipped cleanly when goingLeft)
+      g.fillStyle(0xdc2626, 0.9);
+      g.fillRect(6, 2, 8, 5);
+      g.fillRect(11, 7, 10, 7);
+      g.fillRect(15, 14, 11, 10);
+      g.fillRect(16, 24, 11, 12);
+      g.fillRect(15, 36, 11, 10);
+      g.fillRect(11, 46, 10, 7);
+      g.fillRect(6, 53, 8, 5);
+      // Mid golden energy body
+      g.fillStyle(0xfbbf24, 1);
+      g.fillRect(10, 6, 6, 6);
+      g.fillRect(15, 12, 8, 10);
+      g.fillRect(18, 22, 8, 16);
+      g.fillRect(15, 38, 8, 10);
+      g.fillRect(10, 48, 6, 6);
+      // Bright white-hot leading edge
+      g.fillStyle(0xffffff, 1);
+      g.fillRect(18, 15, 4, 8);
+      g.fillRect(21, 23, 4, 14);
+      g.fillRect(18, 37, 4, 8);
+      g.generateTexture("vfx_shockwave", 28, 60);
       g.destroy();
     }
   }
@@ -251,6 +334,42 @@ export class VfxManager {
       ease: "Power2",
       onComplete: () => ghost.destroy(),
     });
+  }
+
+  public spawnNovaRing(x: number, y: number, color: number = 0xff6b35) {
+    const ring = this.scene.add.circle(x, y, 28, color, 0.14);
+    ring.setStrokeStyle(6, color, 1);
+    ring.setDepth(70);
+
+    this.scene.tweens.add({
+      targets: ring,
+      scale: 16,
+      alpha: 0,
+      duration: 420,
+      ease: "Cubic.easeOut",
+      onComplete: () => ring.destroy(),
+    });
+
+    this.spawnHitSparks(x, y, color, 34);
+    this.shake(280, 0.015);
+    this.triggerHitstop(75);
+  }
+
+  public spawnArcaneBurst(x: number, y: number, color: number = 0xc084fc) {
+    const ring = this.scene.add.circle(x, y, 18, color, 0.2);
+    ring.setStrokeStyle(4, color, 1);
+    ring.setDepth(62);
+
+    this.scene.tweens.add({
+      targets: ring,
+      scale: 3.8,
+      alpha: 0,
+      duration: 320,
+      ease: "Quad.easeOut",
+      onComplete: () => ring.destroy(),
+    });
+
+    this.spawnHitSparks(x, y, color, 16);
   }
 
   public floatingText(

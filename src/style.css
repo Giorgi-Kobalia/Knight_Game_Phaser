@@ -20,6 +20,10 @@ body,
   justify-content: center;
 }
 
+#app canvas {
+  image-rendering: auto !important;
+}
+
 #app:fullscreen,
 #app:-webkit-full-screen {
   width: 100vw;

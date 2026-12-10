@@ -1,8 +1,8 @@
 import Phaser from "phaser";
 import "./style.css";
 import { MainScene } from "./scenes/main-scene.class";
+import { LOGICAL_HEIGHT, RENDER_SCALE } from "./utils/viewport.helper";
 
-const LOGICAL_HEIGHT = 580;
 const MIN_LOGICAL_WIDTH = 1040;
 const MAX_LOGICAL_WIDTH = 1800;
 
@@ -20,14 +20,15 @@ function computeLogicalWidth(): number {
 const game = new Phaser.Game({
   type: Phaser.AUTO,
   parent: "app",
-  width: computeLogicalWidth(),
-  height: LOGICAL_HEIGHT,
+  width: computeLogicalWidth() * RENDER_SCALE,
+  height: LOGICAL_HEIGHT * RENDER_SCALE,
   title: "Knight Blade",
   scene: MainScene,
   url: import.meta.env.URL || "",
   version: import.meta.env.VERSION || "1.0.0",
   backgroundColor: "#0C1122",
   pixelArt: true,
+  roundPixels: false,
   physics: {
     default: "arcade",
     arcade: {
@@ -47,9 +48,10 @@ let resizeRaf = 0;
 const syncViewportSize = () => {
   if (resizeRaf) cancelAnimationFrame(resizeRaf);
   resizeRaf = requestAnimationFrame(() => {
-    const nextWidth = computeLogicalWidth();
-    if (Math.abs(game.scale.width - nextWidth) >= 2) {
-      game.scale.resize(nextWidth, LOGICAL_HEIGHT);
+    const nextCanvasWidth = computeLogicalWidth() * RENDER_SCALE;
+    const nextCanvasHeight = LOGICAL_HEIGHT * RENDER_SCALE;
+    if (Math.abs(game.scale.width - nextCanvasWidth) >= 2) {
+      game.scale.resize(nextCanvasWidth, nextCanvasHeight);
     }
     game.scale.refresh();
   });

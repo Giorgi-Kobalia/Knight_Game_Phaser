@@ -2,6 +2,7 @@ import Phaser from "phaser";
 import type { SoundManager } from "../../systems/sound.manager";
 import type { VfxManager } from "../../systems/vfx.manager";
 import { createText } from "../../utils/text.helper";
+import { getViewWidth } from "../../utils/viewport.helper";
 import type { Knight } from "./knight.entity";
 import type { ProjectileType } from "../projectile.class";
 
@@ -23,15 +24,19 @@ export interface EnemySceneBridge extends Phaser.Scene {
     x: number,
     y: number,
     goingLeft: boolean,
-    type: ProjectileType
+    type: ProjectileType,
+    speedMultiplier?: number
   ): void;
+  spawnMinion(x: number, type: "ronin" | "archer"): void;
   onEnemyKilled(enemy: BaseEnemy): void;
   onPerfectParry(x: number, y: number): void;
 }
 
 const MAX_OFFSCREEN_LEASH = 480;
+let NEXT_ENEMY_ID = 1;
 
 export abstract class BaseEnemy {
+  public readonly id: number = NEXT_ENEMY_ID++;
   public scene: EnemySceneBridge;
   public sprite?: Phaser.GameObjects.Sprite;
 
@@ -52,6 +57,7 @@ export abstract class BaseEnemy {
   protected knockbackVx: number = 0;
   protected hitFlashRemaining: number = 0;
   protected lastHitSwingId: number = -1;
+  protected lastDashShockId: number = -1;
   protected attackHitConsumed: boolean = false;
 
   // Hitboxes
@@ -102,12 +108,13 @@ export abstract class BaseEnemy {
     if (side === "left") {
       return { x: -45, facingLeft: false };
     }
-    return { x: this.scene.cameras.main.width + 45, facingLeft: true };
+    return { x: getViewWidth(this.scene) + 45, facingLeft: true };
   }
 
   protected createHpBar() {
-    if (!this.sprite || this.maxHp <= 1) return;
-    const width = this.isBoss ? 110 : 54;
+    // Bosses use the dedicated top-center Boss HP bar so nothing overlaps their head/weapon
+    if (!this.sprite || this.maxHp <= 1 || this.isBoss) return;
+    const width = 54;
     const y = this.sprite.y + this.getHpBarOffsetY();
 
     this.hpBarBg = this.scene.add.rectangle(
@@ -125,16 +132,14 @@ export abstract class BaseEnemy {
       y,
       width,
       6,
-      this.isBoss ? 0xff3b5c : 0xff6b35,
+      0xff6b35,
       1
     );
     this.hpBarFill.setOrigin(0, 0.5);
     this.hpBarFill.setDepth(41);
 
-    if (!this.isBoss) {
-      this.hpBarBg.setVisible(false);
-      this.hpBarFill.setVisible(false);
-    }
+    this.hpBarBg.setVisible(false);
+    this.hpBarFill.setVisible(false);
   }
 
   protected updateHpBar() {
@@ -354,6 +359,31 @@ export abstract class BaseEnemy {
   protected checkKnightMeleeInteraction(knight: Knight) {
     if (!this.sprite || !knight.knight) return;
 
+    // Haste Dash shock damage when Knight dashes through this enemy!
+    if (
+      knight.isDashing &&
+      knight.hasteBuffRemaining > 0 &&
+      this.hitbox &&
+      knight.hitbox &&
+      this.lastDashShockId !== knight.dashSwingId &&
+      Phaser.Geom.Intersects.RectangleToRectangle(
+        this.hitbox.getBounds(),
+        knight.hitbox.getBounds()
+      )
+    ) {
+      this.lastDashShockId = knight.dashSwingId;
+      this.scene.vfx.spawnHitSparks(this.sprite.x, this.sprite.y, 0x34d399, 12);
+      this.scene.vfx.floatingText(
+        this.sprite.x,
+        this.sprite.y - 55,
+        "ZAP!",
+        "#34d399",
+        24
+      );
+      this.takeHit(1, knight.knight.x);
+      if (this.dead) return;
+    }
+
     // Knight sword hitting this enemy
     if (
       this.hitbox &&
@@ -475,7 +505,7 @@ export abstract class BaseEnemy {
     }
 
     // Prevent despawn-by-running-away exploit: leash living enemies within offscreen range
-    const screenW = this.scene.cameras.main.width;
+    const screenW = getViewWidth(this.scene);
     if (this.sprite.x < -MAX_OFFSCREEN_LEASH) {
       this.sprite.x = -MAX_OFFSCREEN_LEASH;
     } else if (this.sprite.x > screenW + MAX_OFFSCREEN_LEASH) {

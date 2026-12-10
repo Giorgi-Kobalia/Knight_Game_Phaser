@@ -5,6 +5,7 @@ import { BaseEnemy, type EnemySceneBridge } from "./base-enemy.entity";
 const PALADIN = paladin_constants;
 
 export class Paladin extends BaseEnemy {
+  private bossTier: number = 1;
   private enraged: boolean = false;
   private hitStaggerRemaining: number = 0;
 
@@ -15,19 +16,20 @@ export class Paladin extends BaseEnemy {
   ) {
     super(scene);
     this.isBoss = isBoss;
-    this.maxHp = isBoss ? 6 + (bossCycle - 1) * 2 : 2;
+    this.bossTier = Math.max(1, bossCycle);
+    this.maxHp = isBoss ? 10 + (this.bossTier - 1) * 3 : 2;
     this.hp = this.maxHp;
-    this.scoreValue = isBoss ? 150 : 40;
+    this.scoreValue = isBoss ? 250 + (this.bossTier - 1) * 75 : 40;
     this.bossName = isBoss
-      ? bossCycle > 1
-        ? `IRON PALADIN MK.${bossCycle}`
+      ? this.bossTier > 1
+        ? `IRON PALADIN MK.${this.bossTier}`
         : "IRON PALADIN"
       : "";
   }
 
   public init(spawnSide?: "left" | "right") {
     const { x, facingLeft } = this.getSpawnX(spawnSide);
-    const baseY = this.isBoss ? 500 : 514;
+    const baseY = this.isBoss ? 517 : 516;
     this.sprite = this.scene.add.sprite(x, baseY, PALADIN[0].spriteKey);
     this.sprite.setScale(this.isBoss ? 4.0 : 3);
     this.sprite.setFlipX(facingLeft);
@@ -72,7 +74,36 @@ export class Paladin extends BaseEnemy {
             0
           );
           if (this.isBoss) {
-            this.scene.vfx.shake(120, 0.007);
+            const goingLeft = this.sprite.flipX;
+            const spawnX = goingLeft ? this.sprite.x - 95 : this.sprite.x + 95;
+            const waveSpeed =
+              (this.enraged ? 1.25 : 1) +
+              Math.min(0.35, (this.bossTier - 1) * 0.1);
+            this.scene.vfx.shake(150, 0.0085);
+            this.scene.vfx.spawnHitSparks(spawnX, 470, 0xfbbf24, 16);
+            this.scene.vfx.spawnRunDust(spawnX, 522, goingLeft);
+            this.scene.spawnProjectile(
+              spawnX,
+              468,
+              goingLeft,
+              "shockwave",
+              waveSpeed
+            );
+            // MK.2+ unleashes a second trailing crescent slash!
+            if (this.bossTier >= 2) {
+              this.scene.time.delayedCall(260, () => {
+                if (!this.sprite || this.dead) return;
+                const x2 = goingLeft ? this.sprite.x - 85 : this.sprite.x + 85;
+                this.scene.vfx.spawnHitSparks(x2, 470, 0xef4444, 10);
+                this.scene.spawnProjectile(
+                  x2,
+                  468,
+                  goingLeft,
+                  "shockwave",
+                  waveSpeed * 1.08
+                );
+              });
+            }
           }
         }
 
@@ -175,15 +206,17 @@ export class Paladin extends BaseEnemy {
     return "paladin_death";
   }
   protected getWalkSpeed(): number {
-    if (this.enraged) return 4.3;
-    return this.isBoss ? 3.2 : 3.0;
+    const tierAdd = this.isBoss ? Math.min(1.4, (this.bossTier - 1) * 0.35) : 0;
+    if (this.enraged) return 4.3 + tierAdd;
+    return (this.isBoss ? 3.2 : 3.0) + tierAdd;
   }
   protected getAttackReloadMs(): number {
-    if (this.enraged) return 1500;
-    return this.isBoss ? 2200 : 2600;
+    if (!this.isBoss) return 2600;
+    const base = this.enraged ? 1500 : 2200;
+    return Math.max(950, base - (this.bossTier - 1) * 180);
   }
   protected getHpBarOffsetY(): number {
-    return this.isBoss ? -128 : -106;
+    return this.isBoss ? -172 : -124;
   }
 
   protected updateHitboxPositions() {
